@@ -3,10 +3,12 @@ package org.mustangproject;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 
+import org.mustangproject.ZUGFeRD.IAbsoluteValueProvider;
 import org.mustangproject.ZUGFeRD.IReferencedDocument;
 import org.mustangproject.ZUGFeRD.IZUGFeRDAllowanceCharge;
 import org.mustangproject.ZUGFeRD.IZUGFeRDExportableItem;
@@ -70,6 +72,11 @@ public class Item implements IZUGFeRDExportableItem {
 	public Item() {
 	}
 
+	/**
+	 * create an item from the line item XML of an imported CII or UBL invoice
+	 * @param itemChilds the child nodes of the line item element
+	 * @param recalcPrice true to calculate the price from line total and quantity
+	 */
 	public Item(NodeList itemChilds, boolean recalcPrice) {
 		NodeMap itemMap = new NodeMap(itemChilds);
 
@@ -245,7 +252,7 @@ public class Item implements IZUGFeRDExportableItem {
 		itemMap.getAsNodeMap("SpecifiedLineTradeDelivery", "SpecifiedSupplyChainTradeDelivery")
 			.flatMap(icnm -> icnm.getNode("BilledQuantity", "RequestedQuantity", "DespatchedQuantity"))
 			.ifPresent(bq -> {
-				setQuantity(new BigDecimal(bq.getTextContent().trim()));
+				setQuantity(XMLTools.tryBigDecimal(bq.getTextContent().trim()));
 				if (bq.hasAttributes()) {
 					Node unitAttr = bq.getAttributes().getNamedItem("unitCode");
 					if (unitAttr != null) {
@@ -313,11 +320,10 @@ public class Item implements IZUGFeRDExportableItem {
 					}
 				})
 			);
-			if (recalcPrice && !BigDecimal.ZERO.equals(quantity)) {
+			if (recalcPrice && quantity != null && quantity.signum() != 0) {
 				icnm.getAsNodeMap("SpecifiedTradeSettlementLineMonetarySummation")
 					.flatMap(cnm -> cnm.getAsBigDecimal("LineTotalAmount"))
-					// minScale = 2 fits most currencies in practice. Possible improvement could be to determine the scale by the invoices currency dynamically
-					.ifPresent(lineTotal -> setPrice(BigDecimalUtils.divideReversible(lineTotal, quantity, 2)));
+					.ifPresent(this::setPriceFromLineTotal);
 			}
 			icnm.getAsNodeMap("SpecifiedTradeSettlementLineMonetarySummation")
 				.flatMap(cnm -> cnm.getAsBigDecimal("LineTotalAmount"))
@@ -402,6 +408,34 @@ public class Item implements IZUGFeRDExportableItem {
 		});
 	}
 
+	/***
+	 * sets the (gross) price so that the LineCalculator reproduces the given line total, i.e.
+	 * line total = quantity * (price - price allowances + price charges) / basis quantity - line allowances + line charges
+	 * @param lineTotal the LineTotalAmount of the item
+	 */
+	private void setPriceFromLineTotal(BigDecimal lineTotal) {
+		// imported allowances and charges have absolute amounts, the value provider only matters for percentages without amount
+		IAbsoluteValueProvider currentPrice = this::getPrice;
+		BigDecimal priceAdjustment = sumTotalAmounts(product.getAllowances(), currentPrice)
+			.subtract(sumTotalAmounts(product.getCharges(), currentPrice));
+		BigDecimal lineAdjustment = sumTotalAmounts(getItemAllowances(), currentPrice)
+			.subtract(sumTotalAmounts(getItemCharges(), currentPrice));
+		BigDecimal basis = basisQuantity.signum() == 0 ? BigDecimal.ONE : basisQuantity.stripTrailingZeros();
+		// minScale = 2 fits most currencies in practice. Possible improvement could be to determine the scale by the invoices currency dynamically
+		BigDecimal netPrice = BigDecimalUtils.divideReversible(lineTotal.add(lineAdjustment).multiply(basis), quantity, 2);
+		setPrice(netPrice.add(priceAdjustment));
+	}
+
+	private static BigDecimal sumTotalAmounts(IZUGFeRDAllowanceCharge[] allowanceCharges, IAbsoluteValueProvider valueProvider) {
+		BigDecimal sum = BigDecimal.ZERO;
+		if (allowanceCharges != null) {
+			for (IZUGFeRDAllowanceCharge allowanceCharge : allowanceCharges) {
+				sum = sum.add(allowanceCharge.getTotalAmount(valueProvider));
+			}
+		}
+		return sum;
+	}
+
 	/**
 	 * If Item created from Importer, may need to add additional product tax information
 	 * because some fields are excluded from per-line item tax in some profiles (e.g. EN16931)
@@ -480,7 +514,6 @@ public class Item implements IZUGFeRDExportableItem {
 	 * @deprecated	use getBuyerOrderReferencedDocument().getLineID()
 	 * @return the line ID of the order (BT132)
 	 */
-	@SuppressWarnings("removal")
 	@Override
 	@Deprecated
 	public String getBuyerOrderReferencedDocumentLineID() {
@@ -496,6 +529,10 @@ public class Item implements IZUGFeRDExportableItem {
 		return sellerOrderReferencedDocument;
 	}
 
+	/**
+	 * @param rd the seller order referenced document of this item
+	 * @return fluent setter
+	 */
 	public Item setSellerOrderReferencedDocument(ReferencedDocument rd) {
 		sellerOrderReferencedDocument = rd;
 		return this;
@@ -506,6 +543,10 @@ public class Item implements IZUGFeRDExportableItem {
 		return buyerOrderReferencedDocument;
 	}
 
+	/**
+	 * @param rd the buyer order referenced document of this item
+	 * @return fluent setter
+	 */
 	public Item setBuyerOrderReferencedDocument(ReferencedDocument rd) {
 		buyerOrderReferencedDocument = rd;
 		return this;
@@ -516,6 +557,10 @@ public class Item implements IZUGFeRDExportableItem {
 		return contractReferencedDocument;
 	}
 
+	/**
+	 * @param rd the contract referenced document of this item
+	 * @return fluent setter
+	 */
 	public Item setContractReferencedDocument(ReferencedDocument rd) {
 		contractReferencedDocument = rd;
 		return this;
@@ -527,6 +572,10 @@ public class Item implements IZUGFeRDExportableItem {
 		return lineTotalAmount;
 	}
 
+	/**
+	 * @param theList the notes including their subject codes, replacing all existing notes
+	 * @return fluent setter
+	 */
 	public Item setNotesWithSubjectCode(List<IncludedNote> theList) {
 		includedNotes = theList;
 		return this;
@@ -563,11 +612,19 @@ public class Item implements IZUGFeRDExportableItem {
 		return tax;
 	}
 
+	/**
+	 * @param tax the VAT amount of this item
+	 * @return fluent setter
+	 */
 	public Item setTax(BigDecimal tax) {
 		this.tax = tax;
 		return this;
 	}
 
+	/**
+	 * @param id the line ID (BT-126)
+	 * @return fluent setter
+	 */
 	public Item setId(String id) {
 		this.id = id;
 		return this;
@@ -583,6 +640,10 @@ public class Item implements IZUGFeRDExportableItem {
 		return price;
 	}
 
+	/**
+	 * @param price the net unit price (BT-146)
+	 * @return fluent setter
+	 */
 	public Item setPrice(BigDecimal price) {
 		this.price = price;
 		return this;
@@ -594,6 +655,10 @@ public class Item implements IZUGFeRDExportableItem {
 		return basisQuantity;
 	}
 
+	/**
+	 * @param basis the base quantity the price refers to (BT-149)
+	 * @return fluent setter
+	 */
 	public Item setBasisQuantity(BigDecimal basis) {
 		this.basisQuantity = basis;
 		return this;
@@ -605,6 +670,10 @@ public class Item implements IZUGFeRDExportableItem {
 		return quantity;
 	}
 
+	/**
+	 * @param quantity the invoiced quantity (BT-129)
+	 * @return fluent setter
+	 */
 	public Item setQuantity(BigDecimal quantity) {
 		this.quantity = quantity;
 		return this;
@@ -662,6 +731,10 @@ public class Item implements IZUGFeRDExportableItem {
 		return notes.toArray(new String[0]);
 	}
 
+	/**
+	 * @param product the product of this item
+	 * @return fluent setter
+	 */
 	public Item setProduct(Product product) {
 		this.product = product;
 		return this;
@@ -753,6 +826,16 @@ public class Item implements IZUGFeRDExportableItem {
 		return this;
 	}
 
+	/***
+	 * sets all item level references at once, replacing previously added ones (also used for JSON deserialization)
+	 * @param docs the ReferencedDocuments, may be null
+	 * @return fluent setter
+	 */
+	public Item setAdditionalReferences(ReferencedDocument[] docs) {
+		additionalReference = docs == null ? null : new ArrayList<>(Arrays.asList(docs));
+		return this;
+	}
+
 	@Override
 	public IReferencedDocument[] getAdditionalReferences() {
 		if (additionalReference == null) {
@@ -798,6 +881,11 @@ public class Item implements IZUGFeRDExportableItem {
 	}
 
 
+	/**
+	 * add notes including their subject codes
+	 * @param notes the notes to add, null is ignored
+	 * @return fluent setter
+	 */
 	public IZUGFeRDExportableItem addNotes(Collection<IncludedNote> notes) {
 		if (notes == null) {
 			return this;
@@ -876,7 +964,6 @@ public class Item implements IZUGFeRDExportableItem {
 	/**
 	 * @deprecated use getDeliveryNoteReferencedDocument.getIssuerAssignedID
 	 */
-	@SuppressWarnings("removal")
 	@Override
 	@Deprecated
 	public String getDeliveryNoteReferencedDocumentID() {
@@ -902,7 +989,6 @@ public class Item implements IZUGFeRDExportableItem {
 	/**
 	 * @deprecated use getDeliveryNoteReferencedDocument.getIssuerAssignedID
 	 */
-	@SuppressWarnings("removal")
 	@Override
 	@Deprecated
 	public Date getDeliveryNoteReferencedDocumentDate() {
@@ -929,7 +1015,6 @@ public class Item implements IZUGFeRDExportableItem {
 	/**
 	 * @deprecated use getDeliveryNoteReferencedDocument.getLineID
 	 */
-	@SuppressWarnings("removal")
 	@Override
 	@Deprecated
 	public String getDeliveryNoteReferencedDocumentLineID() {

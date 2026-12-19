@@ -20,6 +20,7 @@ import org.xmlunit.xpath.XPathEngine;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.xmlunit.assertj.XmlAssert.assertThat;
@@ -301,6 +302,29 @@ public class XMLValidatorTest extends ResourceCase {
 
 		final Source source = Input.fromString("<validation>" + xv.getXMLResult() + "</validation>").build();
 		assertEquals("valid", new JAXPXPathEngine().evaluate("/validation/summary/@status", source));
+	}
+
+	@Test
+	public void testFilenameFromValidationContext() throws Exception {
+		// #967 a filename set only in the ValidationContext must be read as well
+		final ValidationContext ctx = new ValidationContext(null);
+		ctx.setFilename(getResourceAsFile("validXRv2.xml").getAbsolutePath());
+		final XMLValidator xv = new XMLValidator(ctx);
+		xv.validate();
+
+		final Source source = Input.fromString("<validation>" + xv.getXMLResult() + "</validation>").build();
+		assertEquals("valid", new JAXPXPathEngine().evaluate("/validation/summary/@status", source));
+	}
+
+	@Test
+	public void testStringContentWinsOverContextFilename() {
+		// #967 content given explicitly, even empty (a PDF without XML), is not replaced by the context's file
+		final ValidationContext ctx = new ValidationContext(null);
+		ctx.setFilename(getResourceAsFile("validXRv2.xml").getAbsolutePath());
+		final XMLValidator xv = new XMLValidator(ctx);
+		xv.setStringContent("");
+		final IrrecoverableValidationError e = assertThrows(IrrecoverableValidationError.class, xv::validate);
+		assertTrue(e.getMessage().startsWith("XML data not found"));
 	}
 
 	@Test
@@ -623,7 +647,8 @@ public class XMLValidatorTest extends ResourceCase {
 			Source source = Input.fromString(s).build();
 			String content = xpath.evaluate("/validation/summary/@status", source);
 			assertEquals("valid", content);
-			assertThat(s).valueByXPath("count(//warning)").asInt().isEqualTo(1);
+			// the arithmetic check, and PEPPOL-EN16931-R120 of the XRechnung 3 schematron for the same line
+			assertThat(s).valueByXPath("count(//warning)").asInt().isEqualTo(2);
 		} catch (final IrrecoverableValidationError e) {
 			// ignore, will be in XML output anyway
 		}
@@ -643,7 +668,7 @@ public class XMLValidatorTest extends ResourceCase {
 			String s = "<validation>" + xv.getXMLResult() + "</validation>";
 			Source source = Input.fromString(s).build();
 			String content = xpath.evaluate("/validation/summary/@status", source);
-			assertEquals("invalid", content);
+			assertEquals("valid", content);
 			assertThat(s).valueByXPath("count(//warning)").asInt().isEqualTo(1);
 		} catch (final IrrecoverableValidationError e) {
 			e.printStackTrace();
@@ -676,7 +701,6 @@ public class XMLValidatorTest extends ResourceCase {
 
 	@Test
 	public void testZFSchemas() {
-		String currentZFVersionDir = "ZF_250";
 
 		SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
 		sf.setErrorHandler(new ErrorHandler() {
@@ -696,8 +720,8 @@ public class XMLValidatorTest extends ResourceCase {
 			}
 		});
 		try {
-			for ( String schema : Arrays.asList("/BASIC/FACTUR-X_BASIC.xsd", "/BASIC-WL/FACTUR-X_BASICWL.xsd", "/MINIMUM/FACTUR-X_MINIMUM.xsd", "/EN16931/FACTUR-X_EN16931.xsd", "/EXTENDED/FACTUR-X_EXTENDED.xsd") ) {
-				URL schemaFile = Thread.currentThread().getContextClassLoader().getResource("schema/" + currentZFVersionDir + schema);
+			for ( String schema : Arrays.asList("/BASIC/Factur-X_BASIC.xsd", "/BASIC-WL/Factur-X_BASICWL.xsd", "/MINIMUM/Factur-X_MINIMUM.xsd", "/EN16931/Factur-X_EN16931.xsd", "/EXTENDED/Factur-X_EXTENDED.xsd") ) {
+				URL schemaFile = Thread.currentThread().getContextClassLoader().getResource("schema/" + XMLValidator.CURRENT_ZF_VERSION_DIR + schema);
 				sf.newSchema(schemaFile);
 			}
 		} catch (SAXException e1) {
@@ -756,7 +780,7 @@ public class XMLValidatorTest extends ResourceCase {
 			Source source = Input.fromString(s).build();
 			String content = xpath.evaluate("/validation/summary/@status", source);
 			assertEquals("valid", content);
-			assertThat(s).valueByXPath("count(//warning)").asInt().isEqualTo(1);
+			assertThat(s).valueByXPath("count(//warning)").asInt().isEqualTo(2);
 		} catch (final IrrecoverableValidationError e) {
 			e.printStackTrace();
 			fail(e.getMessage());

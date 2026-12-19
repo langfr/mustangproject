@@ -411,6 +411,7 @@ public class CashDiscountFacturXTest {
 			"The rest of the invoice must still be imported");
 	}
 
+
 	/**
 	 * Guard against over-correcting: a well-formed skonto line must keep working.
 	 */

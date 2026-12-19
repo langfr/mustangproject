@@ -8,6 +8,7 @@
 package org.mustangproject.ZUGFeRD;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 /**
  * Mustangproject's ZUGFeRD implementation ZUGFeRD importer Licensed under the APLv2
  *
@@ -15,7 +16,6 @@ import java.io.InputStream;
  * @version 1.1.0
  * @author jstaerk
  */
-import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -40,19 +40,31 @@ import org.slf4j.LoggerFactory;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
+/**
+ * importer for ZUGFeRD/Factur-X PDF and XML files, with additional low level getters
+ */
 public class ZUGFeRDImporter extends ZUGFeRDInvoiceImporter {
 	private static final Logger LOGGER = LoggerFactory.getLogger(ZUGFeRDImporter.class);
 
 	private final SimpleDateFormat sdf102 = new SimpleDateFormat("yyyyMMdd");
 
+	/**
+	 * creates an importer, the source has to be set afterwards
+	 */
 	public ZUGFeRDImporter() {
 		super();
 	}
 
+	/**
+	 * @param filename the name of the PDF or XML file to import
+	 */
 	public ZUGFeRDImporter(String filename) {
 		super(filename);
 	}
 
+	/**
+	 * @param stream the stream of the PDF or XML file to import
+	 */
 	public ZUGFeRDImporter(InputStream stream) {
 		super(stream);
 	}
@@ -380,6 +392,9 @@ public class ZUGFeRDImporter extends ZUGFeRDInvoiceImporter {
 	}
 
 
+	/**
+	 * @return the account holder of the first bank account, or the seller name if there is none
+	 */
 	public String getHolder() {
 		if (importedInvoice != null && importedInvoice.getTradeSettlement() != null) {
 			for (IZUGFeRDTradeSettlement settlement : importedInvoice.getTradeSettlement()) {
@@ -396,7 +411,7 @@ public class ZUGFeRDImporter extends ZUGFeRDInvoiceImporter {
 
 
 	/**
-	 * @return the total payable amount
+	 * @return the invoice total amount with VAT (grand total, BT-112)
 	 */
 	public String getAmount() {
 		return importedInvoice.getGrandTotal().toPlainString();
@@ -490,21 +505,21 @@ public class ZUGFeRDImporter extends ZUGFeRDInvoiceImporter {
 	 * @throws IOException if raw can not be set
 	 */
 	public void setMeta(String meta) throws IOException {
-		try {
-			setRawXML(meta.getBytes());
-		} catch (ParseException e) {
-			LOGGER.error("Failed to parse", e);
-		}
+		setRawXML(meta.getBytes(StandardCharsets.UTF_8));
 	}
 
 
 
+	/**
+	 * @return the ZUGFeRD version, 1 or 2
+	 * @throws Exception if nothing has been parsed yet or the version can not be determined
+	 */
 	public int getVersion() throws Exception {
 		if (!containsMeta) {
 			throw new Exception("Not yet parsed");
 		}
 		if (version != null) {
-			return version;
+			return version.intValue();
 		}
 
 		final String head = getUTF8();
@@ -512,13 +527,13 @@ public class ZUGFeRDImporter extends ZUGFeRDInvoiceImporter {
 			|| head.contains("CrossIndustryDocument") //
 			|| head.contains("SCRDMCCBDACIDAMessageStructure") //
 			|| head.contains("SCRDMCCBDACIOMessageStructure")) { //
-			version = 1;
+			version = Integer.valueOf(1);
 		} else if (head.contains("CrossIndustryInvoice")) {
-			version = 2;
+			version = Integer.valueOf(2);
 		} else {
 			throw new Exception("ZUGFeRD version could not be determined");
 		}
-		return version;
+		return version.intValue();
 	}
 
 
@@ -600,7 +615,7 @@ public class ZUGFeRDImporter extends ZUGFeRDInvoiceImporter {
 		return getAddressFromNodeList(nl);
 	}
 
-	private PostalTradeAddress getAddressFromNodeList(NodeList nl) {
+	private static PostalTradeAddress getAddressFromNodeList(NodeList nl) {
 		final PostalTradeAddress address = new PostalTradeAddress();
 
 		if (nl != null) {
@@ -742,8 +757,8 @@ public class ZUGFeRDImporter extends ZUGFeRDInvoiceImporter {
 							node = getNodeByName(nn.getChildNodes(), "BilledQuantity");
 							if (node != null) {
 								lineItem.setQuantity(XMLTools.tryBigDecimal(node));
-								new NodeMap(node.getChildNodes()).getNode("DespatchAdviceReferencedDocument").map(ReferencedDocument::fromNode).ifPresent(rd -> lineItem.setDespatchAdviceReferencedDocument(rd));
-								new NodeMap(node.getChildNodes()).getNode("DeliveryNoteReferencedDocument").map(ReferencedDocument::fromNode).ifPresent(rd -> lineItem.setDeliveryNoteReferencedDocument(rd));
+								new NodeMap(nn.getChildNodes()).getNode("DespatchAdviceReferencedDocument").map(ReferencedDocument::fromNode).ifPresent(rd -> lineItem.setDespatchAdviceReferencedDocument(rd));
+								new NodeMap(nn.getChildNodes()).getNode("DeliveryNoteReferencedDocument").map(ReferencedDocument::fromNode).ifPresent(rd -> lineItem.setDeliveryNoteReferencedDocument(rd));
 							}
 							break;
 

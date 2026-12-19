@@ -25,6 +25,9 @@ import java.util.List;
 
 import org.mustangproject.XMLTools;
 
+/**
+ * payment by (credit) transfer to a bank account
+ */
 public interface IZUGFeRDTradeSettlementPayment extends IZUGFeRDTradeSettlement {
 
 	/**
@@ -64,6 +67,13 @@ public interface IZUGFeRDTradeSettlementPayment extends IZUGFeRDTradeSettlement 
 		return null;
 	}
 
+	/**
+	 * @return proprietary account identifier when the payee account has no IBAN
+	 */
+	default String getProprietaryID() {
+		return null;
+	}
+
 	/***
 	 * @return payment means code (BT-81 / UNTDID 4461)
 	 */
@@ -83,8 +93,9 @@ public interface IZUGFeRDTradeSettlementPayment extends IZUGFeRDTradeSettlement 
 	@JsonIgnore
 	default String getSettlementXML(Profile profile) {
 		List<Profile> basicProfiles = Arrays.asList(Profiles.getByName("Basic", 1), Profiles.getByName("BasicWL", 2), Profiles.getByName("Basic", 2));
+		List<Profile> zf2BasicProfiles = Arrays.asList(Profiles.getByName("BasicWL", 2), Profiles.getByName("Basic", 2));
 		String accountNameStr = "";
-		if (getAccountName() != null) {
+		if (getAccountName() != null && !zf2BasicProfiles.contains(profile)) {
 			accountNameStr = "<ram:AccountName>" + XMLTools.encodeXML(getAccountName()) + "</ram:AccountName>";
 		}
 
@@ -93,13 +104,14 @@ public interface IZUGFeRDTradeSettlementPayment extends IZUGFeRDTradeSettlement 
 		if (!basicProfiles.contains(profile) && getPaymentMeansInformation() != null) {
 			xml += "<ram:Information>" + XMLTools.encodeXML(getPaymentMeansInformation()) + "</ram:Information>";
 		}
-		if (getOwnIBAN() != null) {
+		if (getOwnIBAN() != null || getProprietaryID() != null) {
 			xml += "<ram:PayeePartyCreditorFinancialAccount>"
-				+ "<ram:IBANID>" + XMLTools.encodeXML(getOwnIBAN()) + "</ram:IBANID>"
+				+ (getOwnIBAN() != null ? "<ram:IBANID>" + XMLTools.encodeXML(getOwnIBAN()) + "</ram:IBANID>" : "")
 				+ accountNameStr
+				+ (getOwnIBAN() == null && getProprietaryID() != null ? "<ram:ProprietaryID>" + XMLTools.encodeXML(getProprietaryID()) + "</ram:ProprietaryID>" : "")
 				+ "</ram:PayeePartyCreditorFinancialAccount>";
 		}
-		if (!basicProfiles.contains(profile) && getOwnBIC() != null) {
+		if (!zf2BasicProfiles.contains(profile) && getOwnBIC() != null) {
 			xml += "<ram:PayeeSpecifiedCreditorFinancialInstitution>"
 					+ "<ram:BICID>" + XMLTools.encodeXML(getOwnBIC()) + "</ram:BICID>"
 					// + " <ram:Name>"+trans.getOwnBankName()+"</ram:Name>"

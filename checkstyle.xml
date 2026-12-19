@@ -16,6 +16,11 @@
 
 	<module name="TreeWalker">
 		<!--
+			Annotation Checks: https://checkstyle.sourceforge.io/checks/annotation/index.html 
+		 -->
+		 <module name="MissingDeprecated"/>
+
+		<!--
 			Imports Checks: https://checkstyle.sourceforge.io/checks/imports/index.html
 		 -->
 		<module name="AvoidStarImport"/>
@@ -40,6 +45,13 @@
 		<module name="ExplicitInitialization"/>
 		<module name="FallThrough"/>
 		<module name="OneStatementPerLine"/>
+		<module name="StringLiteralEquality"/>
+		<module name="UnnecessaryParentheses"/>
+		<!-- allow parentheses around mixed and/or expressions -->
+		<module name="SuppressionXpathSingleFilter">
+			<property name="checks" value="UnnecessaryParentheses"/>
+			<property name="query" value="//LOR/LPAREN[following-sibling::*[1][self::LAND]] | //LAND/LPAREN[following-sibling::*[1][self::LOR]]"/>
+		</module>
 		<module name="UnnecessarySemicolonAfterOuterTypeDeclaration"/>
 		<module name="UnnecessarySemicolonAfterTypeMemberDeclaration"/>
 		<module name="UnnecessarySemicolonInEnumeration"/>
@@ -51,9 +63,9 @@
 		-->
 		<!-- 476 Checkstyle violations. -->
 		<module name="JavadocStyle">
-            <property name="scope" value="public"/>
-            <property name="checkFirstSentence" value="false"/>
-        </module>
+			<property name="scope" value="public"/>
+			<property name="checkFirstSentence" value="false"/>
+		</module>
 
 		<!--
 			Whitespace Checks: https://checkstyle.sourceforge.io/checks/whitespace/index.html

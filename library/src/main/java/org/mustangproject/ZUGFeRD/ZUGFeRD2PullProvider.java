@@ -56,6 +56,9 @@ import static org.mustangproject.util.StringUtils.isNotBlank;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * generates ZUGFeRD 2/Factur-X (CII) XML
+ */
 public class ZUGFeRD2PullProvider implements IXMLProvider {
 	private static final Logger LOGGER = LoggerFactory.getLogger(ZUGFeRD2PullProvider.class);
 
@@ -456,9 +459,17 @@ public class ZUGFeRD2PullProvider implements IXMLProvider {
 					xml.append("<ram:SellerAssignedID>"
 						+ XMLTools.encodeXML(currentItem.getProduct().getSellerAssignedID()) + "</ram:SellerAssignedID>");
 				}
+
 				if (currentItem.getProduct().getBuyerAssignedID() != null) {
 					xml.append("<ram:BuyerAssignedID>"
 						+ XMLTools.encodeXML(currentItem.getProduct().getBuyerAssignedID()) + "</ram:BuyerAssignedID>");
+				}
+
+				// BT-X-532:
+				if (profile == Profiles.getByName("EXTENDED") && currentItem.getProduct().getIndustryAssignedID() != null) {
+					xml.append("<ram:IndustryAssignedID>")
+						.append(XMLTools.encodeXML(currentItem.getProduct().getIndustryAssignedID()))
+						.append("</ram:IndustryAssignedID>");
 				}
 
 				xml.append("<ram:Name>" + XMLTools.encodeXML(currentItem.getProduct().getName()) + "</ram:Name>");
@@ -989,11 +1000,18 @@ public class ZUGFeRD2PullProvider implements IXMLProvider {
 					if (charge.getSequenceNumeric() != null) {
 						xml.append("<ram:SequenceNumeric>" + charge.getSequenceNumeric() + "</ram:SequenceNumeric>");
 					}
-					if (charge.getPercent() != null && (profile == Profiles.getByName("EN16931") || profile == Profiles.getByName("EXTENDED") || profile == Profiles.getByName("EXTENDED-CTC-FR"))) {
-						xml.append("<ram:CalculationPercent>" + vatFormat(charge.getPercent()) + "</ram:CalculationPercent>");
-					}
-					if (charge.getBasisAmount() != null && (profile == Profiles.getByName("EN16931") || profile == Profiles.getByName("EXTENDED") || profile == Profiles.getByName("EXTENDED-CTC-FR"))) {
-						xml.append("<ram:BasisAmount>" + currencyFormat(charge.getBasisAmount()) + "</ram:BasisAmount>");
+					if (profile == Profiles.getByName("XRECHNUNG")) {
+						if (charge.getPercent() != null && charge.getBasisAmount() != null) {
+							xml.append("<ram:CalculationPercent>" + vatFormat(charge.getPercent()) + "</ram:CalculationPercent>");
+							xml.append("<ram:BasisAmount>" + currencyFormat(charge.getBasisAmount()) + "</ram:BasisAmount>");
+						}
+					} else {
+						if (charge.getPercent() != null) {
+							xml.append("<ram:CalculationPercent>" + vatFormat(charge.getPercent()) + "</ram:CalculationPercent>");
+						}
+						if (charge.getBasisAmount() != null) {
+							xml.append("<ram:BasisAmount>" + currencyFormat(charge.getBasisAmount()) + "</ram:BasisAmount>");
+						}
 					}
 					xml.append("<ram:ActualAmount>" + currencyFormat(charge.getTotalAmount(calc)) + "</ram:ActualAmount>");
 					if (charge.getReasonCode() != null) {
@@ -1053,11 +1071,18 @@ public class ZUGFeRD2PullProvider implements IXMLProvider {
 					if (allowance.getSequenceNumeric() != null) {
 						xml.append("<ram:SequenceNumeric>" + allowance.getSequenceNumeric() + "</ram:SequenceNumeric>");
 					}
-					if (allowance.getPercent() != null) {
-						xml.append("<ram:CalculationPercent>" + vatFormat(allowance.getPercent()) + "</ram:CalculationPercent>");
-					}
-					if (allowance.getBasisAmount() != null) {
-						xml.append("<ram:BasisAmount>" + currencyFormat(allowance.getBasisAmount()) + "</ram:BasisAmount>");
+					if (profile == Profiles.getByName("XRECHNUNG")) {
+						if (allowance.getPercent() != null && allowance.getBasisAmount() != null) {
+							xml.append("<ram:CalculationPercent>" + vatFormat(allowance.getPercent()) + "</ram:CalculationPercent>");
+							xml.append("<ram:BasisAmount>" + currencyFormat(allowance.getBasisAmount()) + "</ram:BasisAmount>");
+						}
+					} else {
+						if (allowance.getPercent() != null) {
+							xml.append("<ram:CalculationPercent>" + vatFormat(allowance.getPercent()) + "</ram:CalculationPercent>");
+						}
+						if (allowance.getBasisAmount() != null) {
+							xml.append("<ram:BasisAmount>" + currencyFormat(allowance.getBasisAmount()) + "</ram:BasisAmount>");
+						}
 					}
 					xml.append("<ram:ActualAmount>" + currencyFormat(allowance.getTotalAmount(calc)) + "</ram:ActualAmount>");
 					if (allowance.getReasonCode() != null) {

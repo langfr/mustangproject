@@ -5,7 +5,11 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.mustangproject.ZUGFeRD.IZUGFeRDCashDiscount;
 
+import static org.mustangproject.ZUGFeRD.ZUGFeRDDateFormat.DATE;
+
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Date;
 
 /***
  * A class to represent discounts for early payments ("Skonto")
@@ -23,10 +27,22 @@ public class CashDiscount implements IZUGFeRDCashDiscount {
 	 */
 	protected Integer days;
 
+	protected Date dueDate;
+
+	/**
+	 * The actual discount amount
+	 */
+	protected BigDecimal actualAmount;
+
 	/**
 	 * The original payment amount
 	 */
 	protected BigDecimal basisAmount;
+
+	/**
+	 * The original payment date
+	 */
+	protected Date basisDateTime;
 
 	/***
 	 * Create a cash discount (skonto) with the specified height in the specified period.
@@ -38,7 +54,7 @@ public class CashDiscount implements IZUGFeRDCashDiscount {
 	 */
 	public CashDiscount(BigDecimal percent, int days) {
 		this.percent = percent;
-		this.days = days;
+		this.days = Integer.valueOf(days);
 	}
 
 	/***
@@ -46,6 +62,19 @@ public class CashDiscount implements IZUGFeRDCashDiscount {
 	 */
 	public CashDiscount() {
 
+	}
+
+
+	/**
+	 * calculate the discount amount from percent and basis amount, if both are set, rounded to 2 decimals
+	 * @return fluent setter
+	 */
+	public CashDiscount calculate() {
+		if (this.percent != null && this.basisAmount != null) {
+			BigDecimal factor = this.percent.divide(new BigDecimal(100));
+			this.actualAmount = this.basisAmount.multiply(factor).setScale(2, RoundingMode.HALF_UP);
+		}
+		return this;
 	}
 
 	/***
@@ -56,6 +85,10 @@ public class CashDiscount implements IZUGFeRDCashDiscount {
 		return percent;
 	}
 
+	/**
+	 * @param percent the discount in percent, max 3 decimals
+	 * @return fluent setter
+	 */
 	public CashDiscount setPercent(BigDecimal percent) {
 		this.percent = percent;
 		return this;
@@ -79,6 +112,49 @@ public class CashDiscount implements IZUGFeRDCashDiscount {
 		return this;
 	}
 
+	/**
+	 * @param dueDate the date until which the discount may be deducted
+	 * @return fluent setter
+	 */
+	public CashDiscount setDueDate(Date dueDate) {
+		this.dueDate = dueDate;
+		return this;
+	}
+
+	public Date getDueDate() {
+		return dueDate;
+	}
+
+
+	/***
+	 * if a specific actual amount has been set - otherwise getActualAmount will return a calculated one
+	 * @return boolean if available
+	 */
+	public boolean hasSetActualAmount() {
+		return actualAmount != null;
+	}
+
+	/***
+	 * get the amount of this cash discount
+	 * @return amount
+	 */
+	public BigDecimal getActualAmount() {
+		if (!hasSetActualAmount()) {
+			calculate();
+		}
+		return actualAmount;
+	}
+
+	/***
+	 * set the amount of this cash discount
+	 * @param actualAmount the amount
+	 * @return fluent setter
+	 */
+	public CashDiscount setActualAmount(BigDecimal actualAmount) {
+		this.actualAmount = actualAmount;
+		return this;
+	}
+
 	/***
 	 * get the amount upon which the cash discount is applied
 	 * @return money amount
@@ -98,30 +174,63 @@ public class CashDiscount implements IZUGFeRDCashDiscount {
 	}
 
 	/***
+	 * get the date upon which the cash discount date is calculated
+	 * @return the base date
+	 */
+	public Date getBasisDateTime() {
+		return basisDateTime;
+	}
+
+	/***
+	 * set the date on which the cash discount date is calculated
+	 * @param basisDateTime the date value
+	 * @return fluent setter
+	 */
+	public CashDiscount setBasisDateTime(Date basisDateTime) {
+		this.basisDateTime = basisDateTime;
+		return this;
+	}
+
+	/***
+	 * this mehods name spells get-As-CII not get-Ascii ;-)
 	 * @return this particular cash discount as cross industry invoice XML
 	 */
+	@Override
 	@JsonIgnore
 	public String getAsCII() {
-		String s = "<ram:SpecifiedTradePaymentTerms>"
-				+ "<ram:Description>Cash Discount</ram:Description>"
-				+ "<ram:ApplicableTradePaymentDiscountTerms>"
-				+ "<ram:BasisPeriodMeasure unitCode=\"DAY\">" + days + "</ram:BasisPeriodMeasure>";
-		if (basisAmount != null) {
-			s += "<ram:BasisAmount>" + XMLTools.nDigitFormat(basisAmount, 2) + "</ram:BasisAmount>";
+		StringBuilder sb = new StringBuilder();
+		sb.append("<ram:SpecifiedTradePaymentTerms>");
+		sb.append("<ram:Description>Cash Discount</ram:Description>");
+		if (dueDate != null) {
+			sb.append("<ram:DueDateDateTime>" + DATE.udtFormat(dueDate) + "</ram:DueDateDateTime>");
 		}
-		s += "<ram:CalculationPercent>" + XMLTools.nDigitFormat(percent, 3) + "</ram:CalculationPercent>"
-				+ "</ram:ApplicableTradePaymentDiscountTerms>"
-				+ "</ram:SpecifiedTradePaymentTerms>";
-		return s;
+		sb.append("<ram:ApplicableTradePaymentDiscountTerms>");
+		if (basisDateTime != null) {
+			sb.append("<ram:BasisDateTime>" + DATE.udtFormat(basisDateTime) + "</ram:BasisDateTime>");
+		}
+		sb.append("<ram:BasisPeriodMeasure unitCode=\"DAY\">" + days + "</ram:BasisPeriodMeasure>");
+		if (basisAmount != null) {
+			sb.append("<ram:BasisAmount>" + XMLTools.nDigitFormat(basisAmount, 2) + "</ram:BasisAmount>");
+		}
+		sb.append("<ram:CalculationPercent>" + XMLTools.nDigitFormat(percent, 3) + "</ram:CalculationPercent>");
+		if (actualAmount != null) {
+			sb.append("<ram:ActualDiscountAmount>" + XMLTools.nDigitFormat(actualAmount, 2) + "</ram:ActualDiscountAmount>");
+		}
+		sb.append("</ram:ApplicableTradePaymentDiscountTerms>");
+		sb.append("</ram:SpecifiedTradePaymentTerms>");
+		return sb.toString();
 	}
 
 	/***
 	 * since EN16931 voted not to have (or even allow) cash discounts in their core invoice the german
 	 * XRechnung CIUS defined it's own proprietary format for a freetext field
+	 * The basis amount is only written if it is set: without it, the percentage applies to the whole due amount
 	 * @return this particular cash discount in proprietary xrechnung format
 	 */
+	@Override
 	@JsonIgnore
 	public String getAsXRechnung() {
-		return "#SKONTO#TAGE=" + days + "#PROZENT=" + XMLTools.nDigitFormat(percent, 2) + "#\n";
+		String basis = basisAmount == null ? "" : "#BASISBETRAG=" + XMLTools.nDigitFormat(basisAmount, 2);
+		return "#SKONTO#TAGE=" + days + "#PROZENT=" + XMLTools.nDigitFormat(percent, 2) + basis + "#\n";
 	}
 }

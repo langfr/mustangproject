@@ -70,6 +70,9 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 
+/**
+ * imports CII or UBL invoices, standalone or embedded in a PDF, into an {@link org.mustangproject.Invoice}
+ */
 public class ZUGFeRDInvoiceImporter {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(ZUGFeRDInvoiceImporter.class.getCanonicalName()); // log
@@ -107,6 +110,9 @@ public class ZUGFeRDInvoiceImporter {
 	protected boolean ignoreCalculationErrors;
 	protected boolean containsAXMLFileAttachment;
 
+	/**
+	 * creates an importer, the source has to be set afterwards
+	 */
 	public ZUGFeRDInvoiceImporter() {
 		//constructor for extending classes
 	}
@@ -186,16 +192,19 @@ public class ZUGFeRDInvoiceImporter {
 
 			try (PDDocument doc = Loader.loadPDF(IOUtils.toByteArray(pdfStream))) {
 				// PDDocumentInformation info = doc.getDocumentInformation();
-				final PDDocumentNameDictionary names = new PDDocumentNameDictionary(doc.getDocumentCatalog());
-				//start
 
-				if (doc.getDocumentCatalog() == null || doc.getDocumentCatalog().getMetadata() == null) {
+				if (doc.getDocumentCatalog() == null) {
 					LOGGER.info("no-xmlpart");
 					return;
 				}
 
-				try (InputStream XMP = doc.getDocumentCatalog().getMetadata().exportXMPMetadata()) {
-					xmpString = new String(XMLTools.getBytesFromStream(XMP), StandardCharsets.UTF_8);
+				final PDDocumentNameDictionary names = new PDDocumentNameDictionary(doc.getDocumentCatalog());
+				//start
+
+				if (doc.getDocumentCatalog().getMetadata() != null) {
+					try (InputStream XMP = doc.getDocumentCatalog().getMetadata().exportXMPMetadata()) {
+						xmpString = new String(XMLTools.getBytesFromStream(XMP), StandardCharsets.UTF_8);
+					}
 				}
 
 				final PDEmbeddedFilesNameTreeNode etn = names.getEmbeddedFiles();
@@ -230,13 +239,7 @@ public class ZUGFeRDInvoiceImporter {
 		} else {
 			// no PDF probably XML
 			containsMeta = true;
-			try {
-				setRawXML(XMLTools.getBytesFromStream(pdfStream));
-			} catch (ParseException e) {
-				LOGGER.error("Failed to parse PDF", e);
-			}
-
-
+			setRawXML(XMLTools.getBytesFromStream(pdfStream));
 		}
 	}
 
@@ -295,12 +298,7 @@ public class ZUGFeRDInvoiceImporter {
 
 			if (validFilenames.contains(filename)) {
 				containsMeta = true;
-
-				try {
-					setRawXML(embeddedFile.toByteArray());
-				} catch (ParseException e) {
-					LOGGER.error("Failed to parse XML", e);
-				}
+				setRawXML(embeddedFile.toByteArray());
 			}
 			if (filename.startsWith("additional_data")) {
 				additionalXMLs.put(filename, embeddedFile.toByteArray());
@@ -315,7 +313,7 @@ public class ZUGFeRDInvoiceImporter {
 	 * @param doParse automatically parse input for zugferdImporter (not ZUGFeRDInvoiceImporter)
 	 * @throws IOException if parsing xml throws it (unlikely its string based)
 	 */
-	public void setRawXML(byte[] rawXML, boolean doParse) throws IOException, ParseException {
+	public void setRawXML(byte[] rawXML, boolean doParse) throws IOException {
 		this.containsMeta = true;
 		this.rawXML = rawXML;
 		this.version = null;
@@ -335,7 +333,7 @@ public class ZUGFeRDInvoiceImporter {
 	 * @param rawXML the cii(?) as a string
 	 * @throws IOException  if parsing xml throws it (unlikely its string based)
 	 */
-	public void setRawXML(byte[] rawXML) throws IOException, ParseException {
+	public void setRawXML(byte[] rawXML) throws IOException {
 		setRawXML(rawXML, true);
 	}
 
@@ -418,13 +416,13 @@ public class ZUGFeRDInvoiceImporter {
 		XPathExpression xpr = xpath.compile("//*[local-name()=\"SellerTradeParty\"]|//*[local-name()=\"AccountingSupplierParty\"]/*");
 		NodeList SellerNodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 
-		XPathExpression shipEx = xpath.compile("//*[local-name()=\"ShipToTradeParty\"]");
+		XPathExpression shipEx = xpath.compile("//*[local-name()=\"ApplicableHeaderTradeDelivery\" or local-name()=\"ApplicableSupplyChainTradeDelivery\"]/*[local-name()=\"ShipToTradeParty\"]");
 		NodeList deliveryNodes = (NodeList) shipEx.evaluate(getDocument(), XPathConstants.NODESET);
 		if (deliveryNodes.getLength() > 0) {
 			zpp.setDeliveryAddress(new TradeParty(deliveryNodes));
 		}
 
-		XPathExpression ultimateShipEx = xpath.compile("//*[local-name()=\"UltimateShipToTradeParty\"]");
+		XPathExpression ultimateShipEx = xpath.compile("//*[local-name()=\"ApplicableHeaderTradeDelivery\" or local-name()=\"ApplicableSupplyChainTradeDelivery\"]/*[local-name()=\"UltimateShipToTradeParty\"]");
 		NodeList ultimateDeliveryNodes = (NodeList) ultimateShipEx.evaluate(getDocument(), XPathConstants.NODESET);
 		if (ultimateDeliveryNodes.getLength() > 0) {
 			zpp.setEndCustomerDeliveryAddress(new TradeParty(ultimateDeliveryNodes));
@@ -529,7 +527,7 @@ public class ZUGFeRDInvoiceImporter {
 		BigDecimal expectedGrandTotal = null;
 		NodeList totalNodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 		if (totalNodes.getLength() > 0) {
-			expectedGrandTotal = new BigDecimal(XMLTools.trimOrNull(totalNodes.item(0)));
+			expectedGrandTotal = XMLTools.tryBigDecimal(totalNodes.item(0));
 			if (zpp instanceof CalculatedInvoice) {
 				// usually we would re-calculate the invoice to get expectedGrandTotal
 				// however, for "minimal" invoices or other invoices without lines
@@ -542,7 +540,7 @@ public class ZUGFeRDInvoiceImporter {
 		BigDecimal expectedTaxBasis = null;
 		NodeList basisNodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 		if (basisNodes.getLength() > 0) {
-			expectedTaxBasis = new BigDecimal(XMLTools.trimOrNull(basisNodes.item(0)));
+			expectedTaxBasis = XMLTools.tryBigDecimal(basisNodes.item(0));
 			if (zpp instanceof CalculatedInvoice) {
 				// usually we would re-calculate the invoice to get expectedGrandTotal
 				// however, for "minimal" invoices or other invoices without lines
@@ -554,7 +552,7 @@ public class ZUGFeRDInvoiceImporter {
 		xpr = xpath.compile("//*[local-name()=\"TotalPrepaidAmount\"]|//*[local-name()=\"PrepaidAmount\"]");
 		NodeList prepaidNodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 		if (prepaidNodes.getLength() > 0) {
-			zpp.setTotalPrepaidAmount(new BigDecimal(XMLTools.trimOrNull(prepaidNodes.item(0))));
+			zpp.setTotalPrepaidAmount(XMLTools.tryBigDecimal(prepaidNodes.item(0)));
 		}
 
 
@@ -562,7 +560,7 @@ public class ZUGFeRDInvoiceImporter {
 		NodeList lineTotalNodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 		if (lineTotalNodes.getLength() > 0) {
 			if (zpp instanceof CalculatedInvoice) {
-				((CalculatedInvoice) zpp).setLineTotalAmount(new BigDecimal(XMLTools.trimOrNull(lineTotalNodes.item(0))));
+				((CalculatedInvoice) zpp).setLineTotalAmount(XMLTools.tryBigDecimal(lineTotalNodes.item(0)));
 			}
 		}
 
@@ -576,41 +574,39 @@ public class ZUGFeRDInvoiceImporter {
 		NodeList taxTotalNodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 		if (zpp instanceof CalculatedInvoice) {
 			for (int i = 0; i < taxTotalNodes.getLength(); i++) {
-				String taxTotalStr = XMLTools.trimOrNull(taxTotalNodes.item(i));
-				if (taxTotalStr == null) {
+				BigDecimal taxTotal = XMLTools.tryBigDecimal(taxTotalNodes.item(i));
+				if (taxTotal == null) {
 					continue;
 				}
 				String currencyID = XMLTools.trimOrNull(taxTotalNodes.item(i).getAttributes().getNamedItem("currencyID"));
 				if (zpp.getCurrency() != null && zpp.getCurrency().equalsIgnoreCase(currencyID)) {
-					((CalculatedInvoice) zpp).setVATtotal(new BigDecimal(taxTotalStr));
-				} else if (taxCurrency != null && taxCurrency.equalsIgnoreCase(currencyID)) {
-					((CalculatedInvoice) zpp).setVATTotalInTaxCurrency(new BigDecimal(taxTotalStr));
+					((CalculatedInvoice) zpp).setVATtotal(taxTotal);
+				} else if (taxCurrency.equalsIgnoreCase(currencyID)) {
+					((CalculatedInvoice) zpp).setVATTotalInTaxCurrency(taxTotal);
 				} else if (taxTotalNodes.getLength() == 1) {
 					// try to be lenient if the currencyID doesn't match or is missing, yet this is the only value provided
 					//  Might be wrong though.
-					((CalculatedInvoice) zpp).setVATtotal(new BigDecimal(taxTotalStr));
+					((CalculatedInvoice) zpp).setVATtotal(taxTotal);
 				}
 			}
 		}
 
-		if (taxCurrency != null) {
-			xpr = xpath.compile("//*[local-name()=\"ApplicableHeaderTradeSettlement\"]/*[local-name()=\"TaxApplicableTradeCurrencyExchange\"]");
-			NodeList nodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
-			if (nodes.getLength() > 0 ) {
-				NodeList children = nodes.item(0).getChildNodes();
-				for (int index = 0; index < children.getLength(); index++) {
-					Node item = children.item(index);
-					if (item.getLocalName() != null && item.getLocalName().equals("ConversionRate")) {
-						String s = XMLTools.trimOrNull(item);
-						zpp.setTaxConversionRate(new BigDecimal(s));
-					}
-					if (item.getLocalName() != null && item.getLocalName().equals("ConversionRateDateTime")) {
-						NodeList dateTimeChilds = item.getChildNodes();
-						for (int dateChildIndex = 0; dateChildIndex < dateTimeChilds.getLength(); dateChildIndex++) {
-							if (dateTimeChilds.item(dateChildIndex).getLocalName() != null && dateTimeChilds.item(dateChildIndex).getLocalName().equals("DateTimeString")) {
-								String dateString = XMLTools.trimOrNull(dateTimeChilds.item(dateChildIndex));
-								zpp.setTaxConversionRateDateTime(parseDate(dateString, "yyyyMMdd"));
-							}
+		xpr = xpath.compile("//*[local-name()=\"ApplicableHeaderTradeSettlement\"]/*[local-name()=\"TaxApplicableTradeCurrencyExchange\"]");
+		NodeList nodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
+		if (nodes.getLength() > 0 ) {
+			NodeList children = nodes.item(0).getChildNodes();
+			for (int index = 0; index < children.getLength(); index++) {
+				Node item = children.item(index);
+				if (item.getLocalName() != null && item.getLocalName().equals("ConversionRate")) {
+					String s = XMLTools.trimOrNull(item);
+					zpp.setTaxConversionRate(new BigDecimal(s));
+				}
+				if (item.getLocalName() != null && item.getLocalName().equals("ConversionRateDateTime")) {
+					NodeList dateTimeChilds = item.getChildNodes();
+					for (int dateChildIndex = 0; dateChildIndex < dateTimeChilds.getLength(); dateChildIndex++) {
+						if (dateTimeChilds.item(dateChildIndex).getLocalName() != null && dateTimeChilds.item(dateChildIndex).getLocalName().equals("DateTimeString")) {
+							String dateString = XMLTools.trimOrNull(dateTimeChilds.item(dateChildIndex));
+							zpp.setTaxConversionRateDateTime(parseDate(dateString, "yyyyMMdd"));
 						}
 					}
 				}
@@ -621,7 +617,7 @@ public class ZUGFeRDInvoiceImporter {
 		NodeList lineDueNodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 		BigDecimal duePayableAmount = null;
 		if (lineDueNodes.getLength() > 0) {
-			duePayableAmount = new BigDecimal(XMLTools.trimOrNull(lineDueNodes.item(0)));
+			duePayableAmount = XMLTools.tryBigDecimal(lineDueNodes.item(0));
 			if (zpp instanceof CalculatedInvoice) {
 				((CalculatedInvoice) zpp).setDuePayable(duePayableAmount);
 			}
@@ -730,7 +726,8 @@ public class ZUGFeRDInvoiceImporter {
 		String creditorReferenceID = extractString("//*[local-name()=\"ApplicableHeaderTradeSettlement\"]/*[local-name()=\"CreditorReferenceID\"]").trim(); //BT-90
 		if (creditorReferenceID == null || creditorReferenceID.isEmpty()) {
 			//maybe it's there in UBL?
-			creditorReferenceID = extractString("//*[local-name()=\"AccountingSupplierParty\"]/*[local-name()=\"Party\"]/*[local-name()=\"PartyIdentification\"]/*[local-name()=\"ID\"]").trim();
+			creditorReferenceID = extractString("//*[local-name()=\"AccountingSupplierParty\"]/*[local-name()=\"Party\"]/*[local-name()=\"PartyIdentification\"]/*[local-name()=\"ID\"][@schemeID=\"SEPA\"]"
+				+ "|//*[local-name()=\"PayeeParty\"]/*[local-name()=\"PartyIdentification\"]/*[local-name()=\"ID\"][@schemeID=\"SEPA\"]").trim();
 		}
 		if (creditorReferenceID != null && !creditorReferenceID.isEmpty()) {
 			zpp.setCreditorReferenceID(creditorReferenceID);
@@ -792,9 +789,9 @@ public class ZUGFeRDInvoiceImporter {
 			headerTradeAgreementNodesMap.getNode("BuyerOrderReferencedDocument").map(ReferencedDocument::fromNode).ifPresent(rd -> zpp.setBuyerOrderReferencedDocument(rd));
 			headerTradeAgreementNodesMap.getNode("SellerOrderReferencedDocument").map(ReferencedDocument::fromNode).ifPresent(rd -> zpp.setSellerOrderReferencedDocument(rd));
 			headerTradeAgreementNodesMap.getNode("ContractReferencedDocument").map(ReferencedDocument::fromNode).ifPresent(rd -> zpp.setContractReferencedDocument(rd));
-			headerTradeAgreementNodesMap.getAllNodes("AdditionalReferencedDocument").map(ReferencedDocument::fromNode).filter(rd -> "50".equals(rd.getTypeCode())).findFirst().ifPresent(rd -> zpp.setTenderReferencedDocument(rd));
-			headerTradeAgreementNodesMap.getAllNodes("AdditionalReferencedDocument").map(ReferencedDocument::fromNode).filter(rd -> "130".equals(rd.getTypeCode())).findFirst().ifPresent(rd -> zpp.setObjectIdentifierReferencedDocument(rd));
-			headerTradeAgreementNodesMap.getAllNodes("AdditionalReferencedDocument").map(ReferencedDocument::fromNode).filter(rd -> "916".equals(rd.getTypeCode())).filter(rd -> !isPlainEmbeddedAttachment(rd)).findFirst().ifPresent(rd -> zpp.setRelatedReferencedDocument(rd));
+			headerTradeAgreementNodesMap.getAllNodes("AdditionalReferencedDocument").map(ReferencedDocument::fromNode).filter(Objects::nonNull).filter(rd -> "50".equals(rd.getTypeCode())).findFirst().ifPresent(rd -> zpp.setTenderReferencedDocument(rd));
+			headerTradeAgreementNodesMap.getAllNodes("AdditionalReferencedDocument").map(ReferencedDocument::fromNode).filter(Objects::nonNull).filter(rd -> "130".equals(rd.getTypeCode())).findFirst().ifPresent(rd -> zpp.setObjectIdentifierReferencedDocument(rd));
+			headerTradeAgreementNodesMap.getAllNodes("AdditionalReferencedDocument").map(ReferencedDocument::fromNode).filter(Objects::nonNull).filter(rd -> "916".equals(rd.getTypeCode())).filter(rd -> !isPlainEmbeddedAttachment(rd)).findFirst().ifPresent(rd -> zpp.setRelatedReferencedDocument(rd));
 		}
 
 
@@ -809,7 +806,7 @@ public class ZUGFeRDInvoiceImporter {
 		NodeList headerTradeSettlementNodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 		List<BankDetails> bankDetails = new ArrayList<>();
 		String directDebitMandateID = null;
-		String IBAN = null, BIC = null, paymentMeansCode = null, paymentMeansInformation = null;
+		String IBAN = null, proprietaryID = null, BIC = null, paymentMeansCode = null, paymentMeansInformation = null;
 		String accountName = null;
 
 		for (int i = 0; i < headerTradeSettlementNodes.getLength(); i++) {
@@ -829,6 +826,8 @@ public class ZUGFeRDInvoiceImporter {
 					NodeList paymentTermChilds = headerTradeSettlementChilds.item(settlementChildIndex).getChildNodes();
 					PaymentTerms pt = new PaymentTerms();
 					Date ptDueDate = null;
+					Date cdBasisDate = null;
+					boolean hasDiscountTerms = false;
 					for (int paymentTermChildIndex = 0; paymentTermChildIndex < paymentTermChilds.getLength(); paymentTermChildIndex++) {
 						if (paymentTermChilds.item(paymentTermChildIndex).getLocalName() != null && paymentTermChilds.item(paymentTermChildIndex).getLocalName().equals("Description")) {
 							pt.setDescription(paymentTermChilds.item(paymentTermChildIndex).getTextContent());
@@ -839,7 +838,21 @@ public class ZUGFeRDInvoiceImporter {
 								if (dueDateChilds.item(dueDateChildIndex).getLocalName() != null && dueDateChilds.item(dueDateChildIndex).getLocalName().equals("DateTimeString")) {
 									String dueDateString = XMLTools.trimOrNull(dueDateChilds.item(dueDateChildIndex));
 									ptDueDate = parseDate(dueDateString, "yyyyMMdd");
-									dueDate = ptDueDate;
+								}
+							}
+						}
+						if (paymentTermChilds.item(paymentTermChildIndex).getLocalName() != null && paymentTermChilds.item(paymentTermChildIndex).getLocalName().equals("ApplicableTradePaymentDiscountTerms")) {
+							hasDiscountTerms = true;
+							NodeList cashDiscountChilds = paymentTermChilds.item(paymentTermChildIndex).getChildNodes();
+							for (int cashDiscountChildIndex = 0; cashDiscountChildIndex < cashDiscountChilds.getLength(); cashDiscountChildIndex++) {
+								if (cashDiscountChilds.item(cashDiscountChildIndex).getLocalName() != null && cashDiscountChilds.item(cashDiscountChildIndex).getLocalName().equals("BasisDateTime")) {
+									NodeList basisDateChilds = cashDiscountChilds.item(cashDiscountChildIndex).getChildNodes();
+									for (int dueDateChildIndex = 0; dueDateChildIndex < basisDateChilds.getLength(); dueDateChildIndex++) {
+										if (basisDateChilds.item(dueDateChildIndex).getLocalName() != null && basisDateChilds.item(dueDateChildIndex).getLocalName().equals("DateTimeString")) {
+											String dueDateString = XMLTools.trimOrNull(basisDateChilds.item(dueDateChildIndex));
+											cdBasisDate = parseDate(dueDateString, "yyyyMMdd");
+										}
+									}
 								}
 							}
 						}
@@ -849,13 +862,23 @@ public class ZUGFeRDInvoiceImporter {
 					}
 					pt.setDueDate(ptDueDate);
 					zpp.addPaymentTerms(pt);
+
+					if (hasDiscountTerms) {
+						if (cdBasisDate != null) {
+							dueDate = cdBasisDate;
+						}
+					} else {
+						dueDate = ptDueDate;
+					}
 				}
 
 				if (headerTradeSettlementChilds.item(settlementChildIndex).getLocalName() != null
 					&& headerTradeSettlementChilds.item(settlementChildIndex).getLocalName().equals("SpecifiedTradeSettlementPaymentMeans")) {
 					NodeList paymentMeansChilds = headerTradeSettlementChilds.item(settlementChildIndex).getChildNodes();
 					IBAN = null;
+					proprietaryID = null;
 					BIC = null;
+					accountName = null;
 					paymentMeansCode = null;
 					paymentMeansInformation = null;
 					for (int paymentMeansChildIndex = 0; paymentMeansChildIndex < paymentMeansChilds.getLength(); paymentMeansChildIndex++) {
@@ -874,6 +897,10 @@ public class ZUGFeRDInvoiceImporter {
 								if (accountChilds.item(accountChildIndex).getLocalName() != null && accountChilds.item(accountChildIndex).getLocalName().equals("IBANID")) { //CII
 									IBAN = XMLTools.trimOrNull(accountChilds.item(accountChildIndex));
 								}
+								if (paymentMeansChilds.item(paymentMeansChildIndex).getLocalName().equals("PayeePartyCreditorFinancialAccount")
+									&& accountChilds.item(accountChildIndex).getLocalName() != null && accountChilds.item(accountChildIndex).getLocalName().equals("ProprietaryID")) { //CII
+									proprietaryID = XMLTools.trimOrNull(accountChilds.item(accountChildIndex));
+								}
 								if (accountChilds.item(accountChildIndex).getLocalName() != null && accountChilds.item(accountChildIndex).getLocalName().equals("AccountName")) { //CII
 									accountName = XMLTools.trimOrNull(accountChilds.item(accountChildIndex));
 								}
@@ -889,10 +916,13 @@ public class ZUGFeRDInvoiceImporter {
 						}
 
 					}
-					if (IBAN != null) {
-						BankDetails bd = new BankDetails(IBAN);
+					if (IBAN != null || proprietaryID != null) {
+						BankDetails bd = new BankDetails(IBAN).setProprietaryID(proprietaryID);
 						if (paymentMeansCode != null) {
 							bd.setPaymentMeansCode(paymentMeansCode);
+						}
+						if (paymentMeansInformation != null) {
+							bd.setPaymentMeansInformation(paymentMeansInformation);
 						}
 						if (BIC != null) {
 							bd.setBIC(BIC);
@@ -929,7 +959,7 @@ public class ZUGFeRDInvoiceImporter {
 			}
 		}
 
-		xpr = xpath.compile("/*[local-name()=\"Invoice\"]/*[local-name()=\"InvoicePeriod\"]/*"); //UBL only
+		xpr = xpath.compile("/*[local-name()=\"Invoice\" or local-name()=\"CreditNote\"]/*[local-name()=\"InvoicePeriod\"]/*"); //UBL only
 		NodeList periodNodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 
 		for (int periodChildIndex = 0; periodChildIndex < periodNodes.getLength(); periodChildIndex++) {
@@ -957,6 +987,11 @@ public class ZUGFeRDInvoiceImporter {
 			// XMLTools.trimOrNull(nodes.item(i)))) {
 			Node paymentMeansNode = paymentMeansNodes.item(i);
 			NodeList paymentMeansChilds = paymentMeansNode.getChildNodes();
+			// the last IBAN found is used for the direct debit below
+			String previousIBAN = IBAN;
+			IBAN = null;
+			BIC = null;
+			accountName = null;
 			for (int meansChildIndex = 0; meansChildIndex < paymentMeansChilds.getLength(); meansChildIndex++) {
 				if (paymentMeansChilds.item(meansChildIndex).getLocalName() != null
 					&& paymentMeansChilds.item(meansChildIndex).getLocalName().equals("PayeeFinancialAccount")) {
@@ -1001,6 +1036,8 @@ public class ZUGFeRDInvoiceImporter {
 					bd.setAccountName(accountName);
 				}
 				bankDetails.add(bd);
+			} else {
+				IBAN = previousIBAN;
 			}
 
 
@@ -1051,7 +1088,7 @@ public class ZUGFeRDInvoiceImporter {
 
 		if (zpp.getDespatchAdviceReferencedDocument() == null) {
 			xpr = xpath.compile("//*[local-name()=\"DespatchDocumentReference\"]");
-			NodeList nodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
+			nodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 			if (nodes != null && nodes.getLength() > 0) {
 				ReferencedDocument doc = ReferencedDocument.fromNode(nodes.item(0));
 				zpp.setDespatchAdviceReferencedDocument(doc);
@@ -1060,7 +1097,7 @@ public class ZUGFeRDInvoiceImporter {
 
 		// UBL
 		xpr = xpath.compile("//*[local-name()=\"BillingReference\"]/*[local-name()=\"InvoiceDocumentReference\"]|//*[local-name()=\"BillingReference\"]/*[local-name()=\"CreditNoteDocumentReference\"]");
-		NodeList nodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
+		nodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
 		if (nodes.getLength() != 0) {
 			for (int i = 0; i < nodes.getLength(); i++) {
 				Node currentItemNode = nodes.item(i);
@@ -1309,31 +1346,44 @@ public class ZUGFeRDInvoiceImporter {
 					Node currentNode = cashDiscountNodeChilds.item(cashDiscountChildIndex);
 					String chargeChildName = currentNode.getLocalName();
 					if (chargeChildName != null) {
-						if (chargeChildName.equals("BasisPeriodMeasure")) {
-							if (currentNode.getAttributes().getNamedItem("unitCode").getNodeValue().equals("DAY")) {
-								cd.setDays(Math.round(Float.valueOf(XMLTools.trimOrNull(currentNode))));
+						if (chargeChildName.equals("BasisDateTime")) {
+							NodeList basisDateChilds = currentNode.getChildNodes();
+							for (int basisDateChildIndex = 0; basisDateChildIndex < basisDateChilds.getLength(); basisDateChildIndex++) {
+								if (basisDateChilds.item(basisDateChildIndex).getLocalName() != null && basisDateChilds.item(basisDateChildIndex).getLocalName().equals("DateTimeString")) {
+									String basisDateString = XMLTools.trimOrNull(basisDateChilds.item(basisDateChildIndex));
+									dueDate = parseDate(basisDateString, "yyyyMMdd");
+									cd.setBasisDateTime(dueDate);
+								}
+							}
+						} else if (chargeChildName.equals("BasisPeriodMeasure")) {
+							Node unitCode = currentNode.getAttributes().getNamedItem("unitCode");
+							if (unitCode != null && unitCode.getNodeValue().equals("DAY")) {
+								cd.setDays(Integer.valueOf(Math.round(Float.parseFloat(XMLTools.trimOrNull(currentNode)))));
 								// in case someone writes 30.00 days (happens!) we still want 30 integer days
 							}
+						} else if (chargeChildName.equals("BasisAmount")) {
+							cd.setBasisAmount(XMLTools.tryBigDecimal(currentNode));
 						} else if (chargeChildName.equals("CalculationPercent")) {
-							cd.setPercent(new BigDecimal(XMLTools.trimOrNull(currentNode)));
+							cd.setPercent(XMLTools.tryBigDecimal(currentNode));
+						} else if (chargeChildName.equals("ActualDiscountAmount")) {
+							cd.setActualAmount(XMLTools.tryBigDecimal(currentNode));
 						}
 					}
-					//appliedAmount
-					//AppliedTradeTax
 				}
 
-				if (cd.getDays() == null) {
-					NodeList siblingNodes = cashdiscountNodes.item(i).getParentNode().getChildNodes();
-					for (int siblingIndex = 0; siblingIndex < siblingNodes.getLength(); siblingIndex++) {
-						if (siblingNodes.item(siblingIndex).getLocalName() != null && siblingNodes.item(siblingIndex).getLocalName().equals("DueDateDateTime")) {
-							NodeList dueDateChilds = siblingNodes.item(siblingIndex).getChildNodes();
-							for (int dueDateChildIndex = 0; dueDateChildIndex < dueDateChilds.getLength(); dueDateChildIndex++) {
-								if (dueDateChilds.item(dueDateChildIndex).getLocalName() != null && dueDateChilds.item(dueDateChildIndex).getLocalName().equals("DateTimeString")) {
-									String dueDateString = XMLTools.trimOrNull(dueDateChilds.item(dueDateChildIndex));
-									dueDate = parseDate(dueDateString, "yyyyMMdd");
+				NodeList siblingNodes = cashdiscountNodes.item(i).getParentNode().getChildNodes();
+				for (int siblingIndex = 0; siblingIndex < siblingNodes.getLength(); siblingIndex++) {
+					if (siblingNodes.item(siblingIndex).getLocalName() != null && siblingNodes.item(siblingIndex).getLocalName().equals("DueDateDateTime")) {
+						NodeList dueDateChilds = siblingNodes.item(siblingIndex).getChildNodes();
+						for (int dueDateChildIndex = 0; dueDateChildIndex < dueDateChilds.getLength(); dueDateChildIndex++) {
+							if (dueDateChilds.item(dueDateChildIndex).getLocalName() != null && dueDateChilds.item(dueDateChildIndex).getLocalName().equals("DateTimeString")) {
+								String dueDateString = XMLTools.trimOrNull(dueDateChilds.item(dueDateChildIndex));
+								dueDate = parseDate(dueDateString, "yyyyMMdd");
+								cd.setDueDate(dueDate);
+								if (cd.getDays() == null) {
 									long diffInMillies = Math.abs(dueDate.getTime() - zpp.getIssueDate().getTime());
-									long diffInDays = TimeUnit.DAYS.convert(diffInMillies, TimeUnit.MILLISECONDS);
-									cd.setDays((int) diffInDays);
+									int diffInDays = (int) TimeUnit.DAYS.convert(diffInMillies, TimeUnit.MILLISECONDS);
+									cd.setDays(Integer.valueOf(diffInDays));
 								}
 							}
 						}
@@ -1356,11 +1406,19 @@ public class ZUGFeRDInvoiceImporter {
 						matcher = pattern.matcher(currentLine);
 						boolean percentFound = matcher.find();
 						String percent = percentFound ? matcher.group(1) : null;
+						// optional, the closing # may be missing
+						pattern = Pattern.compile("#BASISBETRAG=([^#]*)", Pattern.CASE_INSENSITIVE);
+						matcher = pattern.matcher(currentLine);
+						String basis = matcher.find() ? matcher.group(1) : null;
 
 						if (daysFound && percentFound) {
 							try {
 								cd.setDays(Integer.valueOf(days));
 								cd.setPercent(new BigDecimal(percent));
+								if (basis != null) {
+									// an unreadable basis also skips the line, the percentage would otherwise apply to the whole amount
+									cd.setBasisAmount(new BigDecimal(basis));
+								}
 								zpp.addCashDiscount(cd);
 							} catch (NumberFormatException e) {
 								// markers present but their values are not numeric: could not parse skonto
@@ -1439,7 +1497,7 @@ public class ZUGFeRDInvoiceImporter {
 			&& rd.getFormattedIssueDateTime() == null;
 	}
 
-	private Date parseDate(String issueDateString, String datePattern) throws ParseException {
+	private static Date parseDate(String issueDateString, String datePattern) {
 		Date parsedDate = null;
 		if (issueDateString != null) {
 			try {
@@ -1472,11 +1530,14 @@ public class ZUGFeRDInvoiceImporter {
 		return result;
 	}
 
+	/**
+	 * @return the standard of the imported file, derived from its root element
+	 * @throws Exception if nothing has been parsed yet
+	 */
 	public EStandard getStandard() throws Exception {
 		if (!containsMeta) {
 			throw new Exception("Not yet parsed");
 		}
-		final String head = getUTF8();
 		String rootNode = extractString("local-name(/*)");
 		if (rootNode.equals("CrossIndustryDocument")) {
 			return EStandard.ZUGFERD;
@@ -1488,7 +1549,7 @@ public class ZUGFeRDInvoiceImporter {
 			return EStandard.FACTUR_X;
 		} else if (rootNode.equals("SCRDMCCBDACIDAMessageStructure")) {
 			return EStandard.DELIVER_X;
-		} else if (head.contains("<rsm:SCRDMCCBDACIOMessageStructure")) {
+		} else if (rootNode.equals("SCRDMCCBDACIOMessageStructure")) {
 			return EStandard.ORDER_X;
 		}
 
@@ -1557,7 +1618,7 @@ public class ZUGFeRDInvoiceImporter {
 	 * sets the XML for the importer to parse
 	 * @param XML the UBL or CII
 	 */
-	public void fromXML(String XML) throws ParseException {
+	public void fromXML(String XML) {
 		try {
 			containsMeta = true;
 			setRawXML(XML.getBytes(StandardCharsets.UTF_8));

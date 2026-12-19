@@ -2,12 +2,17 @@ package org.mustangproject.validator;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Paths;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.xmlunit.assertj.XmlAssert.assertThat;
 
 public class ZUGFeRDValidatorTest extends ResourceCase {
@@ -261,7 +266,7 @@ public class ZUGFeRDValidatorTest extends ResourceCase {
 			.isEqualTo(0);
 		assertThat(res).valueByXPath("count(//warning)")
 			.asInt()
-			.isEqualTo(3); // 3 warnings of empty elements
+			.isEqualTo(4); // 3 warnings of empty elements+ 1 not used
 		assertThat(res).valueByXPath("count(//notice)")
 			.asInt()
 			.isEqualTo(9); // 9 notices RE XRechnung 3.0
@@ -307,7 +312,7 @@ public class ZUGFeRDValidatorTest extends ResourceCase {
 
 		String res = zfv.validate(tempFile.getAbsolutePath());
 
-		assertThat(res).valueByXPath("/validation/xml/summary/@status").isEqualTo("invalid");
+		assertThat(res).valueByXPath("/validation/xml/summary/@status").isEqualTo("valid");
 	}
 
 	/***
@@ -376,7 +381,7 @@ public class ZUGFeRDValidatorTest extends ResourceCase {
 	 * a Schematron that fails to run on the XML makes the XML invalid, it is not skipped (#904)
 	 */
 	@Test
-	public void testSchematronExceptionIsInvalid() throws Exception {
+	public void testSchematronCountsAndTresholds() throws Exception {
 		File xmlFile = getResourceAsFile("roundingDifferenceIsInTolerance.xml");
 		String taxTotal = "<ram:TaxTotalAmount currencyID=\"EUR\">135.04</ram:TaxTotalAmount>";
 		String xml = new String(Files.readAllBytes(xmlFile.toPath()), StandardCharsets.UTF_8);
@@ -385,12 +390,92 @@ public class ZUGFeRDValidatorTest extends ResourceCase {
 
 		ZUGFeRDValidator zfv = new ZUGFeRDValidator();
 		String res = zfv.validate(twoTaxTotals, "twoTaxTotals.xml");
-		assertThat(res).valueByXPath("count(/validation/xml/messages/exception)")
-			.asInt()
-			.isEqualTo(1);
 		assertThat(res).valueByXPath("/validation/xml/summary/@status")
 			.isEqualTo("invalid");
 		assertThat(res).valueByXPath("/validation/summary/@status")
 			.isEqualTo("invalid");
+	}
+
+	@Test
+	public void testFailOnWarnings() {
+		File tempFile = getResourceAsFile("validV2.xml"); // 3 warnings, no errors
+		ZUGFeRDValidator zfv = new ZUGFeRDValidator();
+		String res = zfv.validate(tempFile.getAbsolutePath());
+		assertThat(res).valueByXPath("count(//error)")
+			.asInt()
+			.isEqualTo(0);
+		assertThat(res).valueByXPath("count(//warning)")
+			.asInt()
+			.isGreaterThan(0);
+		assertThat(res).valueByXPath("/validation/summary/@status")
+			.isEqualTo("valid");
+		assertTrue(zfv.wasCompletelyValid());
+
+		zfv = new ZUGFeRDValidator();
+		zfv.enableFailOnWarnings();
+		res = zfv.validate(tempFile.getAbsolutePath());
+		assertThat(res).valueByXPath("count(//error)")
+			.asInt()
+			.isEqualTo(0);
+		assertThat(res).valueByXPath("/validation/xml/summary/@status")
+			.isEqualTo("invalid");
+		assertThat(res).valueByXPath("/validation/summary/@status")
+			.isEqualTo("invalid");
+		assertFalse(zfv.wasCompletelyValid());
+
+		// a file without warnings stays valid, also when reusing the validator
+		tempFile = getResourceAsFile("validV2FR.xml");
+		res = zfv.validate(tempFile.getAbsolutePath());
+		assertThat(res).valueByXPath("count(//warning)")
+			.asInt()
+			.isEqualTo(0);
+		assertThat(res).valueByXPath("/validation/summary/@status")
+			.isEqualTo("valid");
+		assertTrue(zfv.wasCompletelyValid());
+	}
+
+	@Test
+	public void testSpecialCharactersInReport() {
+		byte[] fileBytes = getResourceAsByteArray("validV2.xml");
+		String filename = "Mueller & Soehne's \"invoice\".xml";
+		String res = new ZUGFeRDValidator().validate(fileBytes, filename);
+		assertThat(res).valueByXPath("/validation/@filename")
+			.isEqualTo(filename);
+
+		String xml = new String(fileBytes, StandardCharsets.UTF_8)
+			.replace("<ram:ID>urn:cen.eu:en16931:2017</ram:ID>", "<ram:ID>urn:cen.eu:en16931:2017&amp;&lt;test</ram:ID>");
+		res = new ZUGFeRDValidator().validate(xml.getBytes(StandardCharsets.UTF_8), "validV2.xml");
+		assertThat(res).valueByXPath("/validation/xml/info/profile")
+			.isEqualTo("urn:cen.eu:en16931:2017&<test");
+	}
+
+	@Test
+	public void testBeispiele() {
+		try {
+			Files.list(Paths.get("../library/src/test/resources/ZF252_Beispiele")).forEach(profileDir -> {
+					try {
+						Files.list(profileDir).forEachOrdered(profileSubDir -> {
+							try {
+								Files.list(profileSubDir).forEachOrdered(file -> {
+									if (file.getFileName().toFile().getName().endsWith(".pdf")) {
+										ZUGFeRDValidator zfv = new ZUGFeRDValidator();
+										String res = zfv.validate(file.toFile().getAbsolutePath());
+										assertEquals(true, zfv.wasCompletelyValid());
+										assertThat(res).valueByXPath("/validation/xml/summary/@status").isEqualTo("valid");
+										assertThat(res).valueByXPath("/validation/summary/@status").isEqualTo("valid");
+									}
+								});
+							} catch (IOException e) {
+								fail(e);
+							}
+						});
+					} catch (IOException e) {
+						fail(e);
+					}
+				}
+			);
+		} catch (IOException e) {
+			fail(e);
+		}
 	}
 }

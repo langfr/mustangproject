@@ -99,6 +99,7 @@ public interface IZUGFeRDAllowanceCharge extends IZUGFeRDTradeTax {
 	 * for backward compatibility
 	 */
 	/**
+	 * @return the VAT category code
 	 * @deprecated use getTaxCategoryCode() instead.
 	 */
 	@Deprecated
@@ -107,6 +108,7 @@ public interface IZUGFeRDAllowanceCharge extends IZUGFeRDTradeTax {
 	}
 
 	/**
+	 * @return the VAT rate
 	 * @deprecated use getTaxRateApplicablePercent() instead.
 	 */
 	@Deprecated

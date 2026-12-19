@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.xmlunit.assertj.XmlAssert.assertThat;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -212,6 +213,19 @@ public class ZF2ZInvoiceImporterTest extends ResourceCase {
 		assertEquals("sender@test.org", invoice.getSender().getEmail());
 		assertEquals("recipient@test.org", invoice.getRecipient().getEmail());
 		assertEquals("28934", invoice.getBuyerOrderReferencedDocument().getIssuerAssignedID());
+
+		assertEquals(2, invoice.getCashDiscounts().length);
+		assertNotNull(invoice.getCashDiscounts()[0].getDueDate());
+		assertNotNull(invoice.getCashDiscounts()[0].getBasisDateTime());
+		assertNotNull(invoice.getCashDiscounts()[0].getDays());
+		assertNotNull(invoice.getCashDiscounts()[0].getBasisAmount());
+		assertNotNull(invoice.getCashDiscounts()[0].getPercent());
+		assertNotNull(invoice.getCashDiscounts()[0].getActualAmount());
+
+		assertEquals(new BigDecimal("1.48"), invoice.getCashDiscounts()[1].getBasisAmount()); // this has been set
+		assertEquals(false, invoice.getCashDiscounts()[1].hasSetActualAmount());
+		assertEquals(new BigDecimal("0.01"), invoice.getCashDiscounts()[1].getActualAmount()); // this is calculated (issue #1341)
+
 	}
 
 
@@ -234,6 +248,27 @@ public class ZF2ZInvoiceImporterTest extends ResourceCase {
 		assertEquals("CO-123/V2A", invoice.getZFItems()[0].getProduct().getSellerAssignedID());
 		assertEquals("2025-12-01", sdfISO.format(invoice.getIssueDate()));
 		assertEquals(new BigDecimal("521.91"), invoice.getDuePayable());
+	}
+
+
+	@Test
+	public void testDecimalImport() throws IOException {
+		File XMLinputFile = getResourceAsFile("factur-x-invalid-decimal.xml");
+
+		boolean hasExceptions = false;
+		CalculatedInvoice invoice = new CalculatedInvoice();
+		try {
+			InputStream is = Files.newInputStream(XMLinputFile.toPath(), StandardOpenOption.READ);
+			ZUGFeRDInvoiceImporter zii = new ZUGFeRDInvoiceImporter();
+			zii.doIgnoreCalculationErrors();
+			zii.setInputStream(is);
+			zii.extractInto(invoice);
+		} catch (XPathExpressionException | ParseException e) {
+			hasExceptions = true;
+		}
+		assertFalse(hasExceptions);
+		// we know this particular file is invalid, but we still need imported what we can get
+		// Reading ZUGFeRD
 	}
 
 
@@ -346,7 +381,32 @@ public class ZF2ZInvoiceImporterTest extends ResourceCase {
 			hasExceptions = true;
 		}
 		assertFalse(hasExceptions);
+		assertEquals(2, invoice.getExtendedPaymentTerms().length);
 		assertEquals(2, invoice.getCashDiscounts().length);
+		assertEquals("2018-09-05", sdfISO.format(invoice.getDueDate()));
+		assertEquals(new BigDecimal("100.00"), invoice.getZFItems()[0].getLineTotalAmount());
+
+		TransactionCalculator tc = new TransactionCalculator(invoice);
+		assertEquals(new BigDecimal("518.99"), tc.getGrandTotal());
+	}
+
+	@Test
+	public void testSpecifiedLogisticsChargeCashDiscount2Import() throws IOException {
+		ZUGFeRDInvoiceImporter zii = new ZUGFeRDInvoiceImporter();
+		File expectedResult = getResourceAsFile("cii/extended_warenrechnung_based_doublecashdiscount2.xml");
+
+		boolean hasExceptions = false;
+		CalculatedInvoice invoice = new CalculatedInvoice();
+		try {
+			zii.setInputStream(Files.newInputStream(expectedResult.toPath(), StandardOpenOption.READ));
+			zii.extractInto(invoice);
+		} catch (XPathExpressionException | ParseException e) {
+			hasExceptions = true;
+		}
+		assertFalse(hasExceptions);
+		assertEquals(3, invoice.getExtendedPaymentTerms().length);
+		assertEquals(2, invoice.getCashDiscounts().length);
+		assertEquals("2018-09-05", sdfISO.format(invoice.getDueDate()));
 		assertEquals(new BigDecimal("100.00"), invoice.getZFItems()[0].getLineTotalAmount());
 
 		TransactionCalculator tc = new TransactionCalculator(invoice);
@@ -855,7 +915,6 @@ public class ZF2ZInvoiceImporterTest extends ResourceCase {
 		assertEquals(0, invoice.getRecipient().getBankDetails().size());
 	}
 
-	@SuppressWarnings("deprecation")
 	@Test
 	public void testItemsBillingSpecifiedPeriod() throws XPathExpressionException, ParseException, IOException {
 		File inputFile = getResourceAsFile("factur-x_invoicingPeriod.xml");
@@ -1086,6 +1145,78 @@ public class ZF2ZInvoiceImporterTest extends ResourceCase {
 	}
 
 	@Test
+	public void testRecalcWithPriceAllowance() throws XPathExpressionException, ParseException, IOException {
+		Item item = importLineWithRecalc(
+			"<ram:GrossPriceProductTradePrice><ram:ChargeAmount>19.86</ram:ChargeAmount>"
+				+ "<ram:AppliedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>false</udt:Indicator></ram:ChargeIndicator>"
+				+ "<ram:ActualAmount>5.26</ram:ActualAmount></ram:AppliedTradeAllowanceCharge></ram:GrossPriceProductTradePrice>"
+				+ "<ram:NetPriceProductTradePrice><ram:ChargeAmount>14.60</ram:ChargeAmount></ram:NetPriceProductTradePrice>",
+			"6", "", "87.60");
+
+		assertEquals(new BigDecimal("19.86"), item.getPrice().setScale(2));
+		assertEquals(new BigDecimal("87.60"), new LineCalculator(item).getItemTotalNetAmount());
+	}
+
+	@Test
+	public void testRecalcWithLineAllowanceAndCharge() throws XPathExpressionException, ParseException, IOException {
+		Item item = importLineWithRecalc(
+			"<ram:NetPriceProductTradePrice><ram:ChargeAmount>10.00</ram:ChargeAmount></ram:NetPriceProductTradePrice>",
+			"3",
+			"<ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>false</udt:Indicator></ram:ChargeIndicator>"
+				+ "<ram:ActualAmount>2.00</ram:ActualAmount><ram:Reason>Discount</ram:Reason></ram:SpecifiedTradeAllowanceCharge>"
+				+ "<ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>true</udt:Indicator></ram:ChargeIndicator>"
+				+ "<ram:ActualAmount>1.00</ram:ActualAmount><ram:Reason>Packaging</ram:Reason></ram:SpecifiedTradeAllowanceCharge>",
+			"29.00");
+
+		assertEquals(new BigDecimal("10.00"), item.getPrice().setScale(2));
+		assertEquals(new BigDecimal("29.00"), new LineCalculator(item).getItemTotalNetAmount());
+	}
+
+	@Test
+	public void testRecalcWithBasisQuantity() throws XPathExpressionException, ParseException, IOException {
+		Item item = importLineWithRecalc(
+			"<ram:NetPriceProductTradePrice><ram:ChargeAmount>2.50</ram:ChargeAmount>"
+				+ "<ram:BasisQuantity unitCode=\"H87\">100</ram:BasisQuantity></ram:NetPriceProductTradePrice>",
+			"500", "", "12.50");
+
+		assertEquals(new BigDecimal("2.50"), item.getPrice().setScale(2));
+		assertEquals(new BigDecimal("12.50"), new LineCalculator(item).getItemTotalNetAmount());
+	}
+
+	/***
+	 * imports an invoice with a single 0% VAT line from the given parts using doRecalculateItemPricesFromLineTotals()
+	 * and without ignoring calculation errors
+	 */
+	private Item importLineWithRecalc(String lineTradeAgreement, String quantity, String lineAllowanceCharges, String lineTotal)
+		throws XPathExpressionException, ParseException, IOException {
+		String xml = String.join("\n",
+			"<rsm:CrossIndustryInvoice",
+			" xmlns:rsm=\"urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100\"",
+			" xmlns:ram=\"urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100\"",
+			" xmlns:udt=\"urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100\">",
+			"<rsm:ExchangedDocument><ram:ID>RECALC</ram:ID><ram:TypeCode>380</ram:TypeCode>",
+			"<ram:IssueDateTime><udt:DateTimeString format=\"102\">20261008</udt:DateTimeString></ram:IssueDateTime>",
+			"</rsm:ExchangedDocument><rsm:SupplyChainTradeTransaction>",
+			"<ram:IncludedSupplyChainTradeLineItem>",
+			"<ram:AssociatedDocumentLineDocument><ram:LineID>1</ram:LineID></ram:AssociatedDocumentLineDocument>",
+			"<ram:SpecifiedTradeProduct><ram:Name>Product</ram:Name></ram:SpecifiedTradeProduct>",
+			"<ram:SpecifiedLineTradeAgreement>" + lineTradeAgreement + "</ram:SpecifiedLineTradeAgreement>",
+			"<ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode=\"H87\">" + quantity + "</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>",
+			"<ram:SpecifiedLineTradeSettlement>",
+			"<ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>Z</ram:CategoryCode><ram:RateApplicablePercent>0</ram:RateApplicablePercent></ram:ApplicableTradeTax>",
+			lineAllowanceCharges,
+			"<ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>" + lineTotal + "</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>",
+			"</ram:SpecifiedLineTradeSettlement></ram:IncludedSupplyChainTradeLineItem>",
+			"<ram:ApplicableHeaderTradeSettlement><ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>",
+			"<ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:DuePayableAmount>" + lineTotal + "</ram:DuePayableAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation>",
+			"</ram:ApplicableHeaderTradeSettlement></rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>");
+		ZUGFeRDInvoiceImporter zii = new ZUGFeRDInvoiceImporter();
+		zii.doRecalculateItemPricesFromLineTotals();
+		zii.setRawXML(xml.getBytes(StandardCharsets.UTF_8), false);
+		return (Item) zii.extractInvoice().getZFItems()[0];
+	}
+
+	@Test
 	public void testInvoiceNotes() throws XPathExpressionException, ParseException, IOException {
 		File inputFile = getResourceAsFile("test_invoice_note.xml");
 		ZUGFeRDInvoiceImporter zii = new ZUGFeRDInvoiceImporter();
@@ -1215,5 +1346,39 @@ public class ZF2ZInvoiceImporterTest extends ResourceCase {
 		assertEquals("20260230", importer.getTaxPointDate());
 		assertNotNull(invoice.getDeliveryDate());
 		assertEquals("2026-03-02", sdfISO.format(invoice.getDeliveryDate()));
+	}
+
+	@Test
+	public void testBeispiele() {
+		try {
+			Files.list(Paths.get("../library/src/test/resources/ZF252_Beispiele")).forEach(profileDir -> {
+					try {
+						Files.list(profileDir).forEachOrdered(profileSubDir -> {
+							try {
+								Files.list(profileSubDir).forEachOrdered(file -> {
+									if (file.getFileName().toFile().getName().endsWith(".pdf")) {
+										ZUGFeRDImporter importer = new ZUGFeRDImporter();
+										importer.doIgnoreCalculationErrors(); // required for example file "3. EN16931\E23_Sachversicherung_berechneter_Steuersatz\E23_01_Sachversicherung_berechneter_Steuersatz_fx.pdf"
+										importer.setPDFFilename(file.toFile().getAbsolutePath());
+										try {
+											Invoice invoice = importer.extractInvoice();
+											assertNotNull(invoice.getIssueDate());
+										} catch (XPathExpressionException | ParseException e) {
+											fail(e);
+										}
+									}
+								});
+							} catch (IOException e) {
+								fail(e);
+							}
+						});
+					} catch (IOException e) {
+						fail(e);
+					}
+				}
+			);
+		} catch (IOException e) {
+			fail(e);
+		}
 	}
 }

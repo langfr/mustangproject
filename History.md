@@ -1,3 +1,33 @@
+- #1375
+- updated visualization for zf 2.6
+- #1389
+- CLI combine: ZUGFeRD 2 PDFs follow the Factur-X hybrid conventions (factur-x.xml, fx:, Version 1.0), and the XMP ConformanceLevel follows the profile of the embedded XML
+- 
+
+2.28.0
+=======
+2026-12-10
+
+- #1331 new CII visualization
+- #1338 Nullpointer in ZugferdInvoiceImporter
+- #1341 Also allow BaseAmount in CashDiscount
+- #1345 allow to deserialize (i.e., read from JSON) additional references per item
+- GHSA-5mj9-cgm5-f5x2 security fix visualization
+- #779 Title in properties not copied from pdf input to output
+- #1328 Add option to fail validation on warnings
+- #1366 Tax Validation Error
+- #1361 Invalid CII XML element order when serializing DefinedTradeContact
+- #1367 Support ZUGFeRD 2.6
+- #1337 Add comprehensive tests to pin current date/time handling
+- #1159 A single malformed decimal field aborts the entire invoice import
+- #1370 Some invalid PDFs can not be imported
+
+
+2.27.0
+=======
+2026-10-09
+
+- #808 Round document level allowance and charge amounts before summing them.
 - #1244 Import all GrossPriceProductTradePrice/AppliedTradeAllowanceCharge elements.
 - #1247 Support the passing of CompressParameters.
 - #1248 / #1250 Support ReceivableSpecifiedTradeAccountingAccount (BT-19).
@@ -9,6 +39,21 @@
 - #1265 / #1269 Support a TaxPointDate (BT-7).
 - #1260 Skip unparseable #SKONTO# payment terms instead of aborting the whole import.
 - #1289 Invoiceimporter does not read payment typecode correctly
+- #1274 upgrade to schematron version 2.6 of XR 3.0
+- #1303 Respect allowances, charges and basis quantity when recalculating item prices from line totals.
+- #1305 Minor component updates (jackson, slf4j, verapdf, xmlunit).
+- #904 / #1306 Report a Schematron that fails to run as an exception.
+- #937 Display the invoicee (InvoiceeTradeParty) in the visualization.
+- #967 / #1307 Read the filename set in the ValidationContext in XMLValidator.
+- #1308 Add native support for IndustryAssignedID (BT-X-532 / Producer Part Number).
+- #521 / #1310 Validation report contains all results as XML again.
+- #1314 Add pdf-errors to the pdf-validation result visualization.
+- #1316 / #1318 XRechnung: write CalculationPercent / BasisAmount only if both value are present.
+- #1319 Update EN16931 Validation artefacts to v1.3.17.
+- #1036 Option to treat validation warnings as errors (--fail-on-warnings).
+- #1321 Importer: fix payment means, UBL period and creditor reference, Order-X detection.
+- Minor component updates (jackson, apache-fop, verapdf).
+- #1325 Invoice.getDueDate() does no longer return a cash discount date.
 
 
 2.26.0

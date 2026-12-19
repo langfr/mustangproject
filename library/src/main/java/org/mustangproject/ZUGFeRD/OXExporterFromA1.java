@@ -29,8 +29,14 @@ import org.apache.pdfbox.preflight.parser.PreflightParser;
 
 import javax.activation.DataSource;
 
+/**
+ * exporter creating an Order-X PDF/A-3 from a PDF/A-1
+ */
 public class OXExporterFromA1 extends OXExporterFromA3 {
 
+	/**
+	 * creates an exporter with the default ZUGFeRD version
+	 */
 	public OXExporterFromA1() {
 		setZUGFeRDVersion(ZUGFeRDExporterFromA3.defaultZUGFeRDVersion);
 	}
@@ -76,6 +82,18 @@ public class OXExporterFromA1 extends OXExporterFromA3 {
 		return (OXExporterFromA1) super.setProducer(producer);
 	}
 	@Override
+	public OXExporterFromA1 setTitle(String title) {
+		return (OXExporterFromA1) super.setTitle(title);
+	}
+	@Override
+	public OXExporterFromA1 setSubject(String subject) {
+		return (OXExporterFromA1) super.setSubject(subject);
+	}
+	@Override
+	public OXExporterFromA1 setKeywords(String keywords) {
+		return (OXExporterFromA1) super.setKeywords(keywords);
+	}
+	@Override
 	public OXExporterFromA1 setZUGFeRDVersion(int version) {
 		return (OXExporterFromA1) super.setZUGFeRDVersion(version);
 	}
@@ -88,6 +106,10 @@ public class OXExporterFromA1 extends OXExporterFromA3 {
 	public OXExporterFromA1 disableAutoClose(boolean disableAutoClose) {
 		return (OXExporterFromA1) super.disableAutoClose(disableAutoClose);
 	}
+	/**
+	 * only convert the PDF/A-1 to PDF/A-3, without adding Order-X XML and metadata
+	 * @return fluent setter
+	 */
 	public OXExporterFromA1 convertOnly() {
 		setAttachZUGFeRDHeaders(false);
 		return this;

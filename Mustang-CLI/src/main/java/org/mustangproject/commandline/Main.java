@@ -25,7 +25,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -111,17 +110,20 @@ public class Main {
 				+ "        --action validate  validate XML or PDF file \n"
 				+ "                [--no-notices]: refrain from reporting notices\n"
 				+ "                [--no-arithmetic-check]: skip the arithmetic recalculation check\n"
+				+ "                [--fail-on-warnings]: treat warnings as errors\n"
 				+ "                [--logAppend <text>]: text to be added to log line\n"
 				+ "                Additional parameters (optional - user will be prompted if not defined)\n"
 				+ "                [--source <filename>]: input PDF or XML file\n"
 				+ "                [--log-as-pdf]: save log output as pdf\n"
 				+ "        --action validateExpectInvalid  validate directory recursively expecting negative results \n"
 				+ "                [--no-notices]: refrain from reporting notices\n"
+				+ "                [--fail-on-warnings]: treat warnings as errors\n"
 				+ "                Additional parameters (user will be prompted if not defined)\n"
 				+ "                -d, --directory to check recursively\n"
 				+ "                --exclude: comma-separated list of filenames to ignore\n"
 				+ "        --action validateExpectValid  validate directory recursively expecting positive results \n"
 				+ "                [--no-notices]: refrain from reporting notices\n"
+				+ "                [--fail-on-warnings]: treat warnings as errors\n"
 				+ "                Additional parameters (user will be prompted if not defined)\n"
 				+ "                -d, --directory to check recursively \n"
 				+ "                --exclude: comma-separated list of filenames to ignore\n"
@@ -129,9 +131,12 @@ public class Main {
 				+ "                [--language <lang>]: set output lang (en, fr or de)\n"
 				+ "                [--source <filename>]: set input XML file\n"
 				+ "                [--out <filename>]: set output HTML file\n"
+				+ "                [--show-bt]: show the BT/BG IDs (default: off, asked if other parameters are asked)\n"
 				+ "        --action pdf  convert XML to PDF \n"
+				+ "                [--language <lang>]: set output lang (en, fr or de)\n"
 				+ "                [--source <filename>]: set input XML file\n"
-				+ "                [--out <filename>]: set output PDF file\n";
+				+ "                [--out <filename>]: set output PDF file\n"
+				+ "                [--show-bt]: show the BT/BG IDs (default: off, asked if other parameters are asked)\n";
 	}
 
 	private static void printHelp() {
@@ -396,9 +401,11 @@ public class Main {
 			options.addOption(new Option("source", "source", true, "which source file to use"));
 			options.addOption(new Option("source-xml", "source-xml", true, "which source file to use"));
 			options.addOption(new Option("language", "language", true, "output language (en, de or fr)"));
+			options.addOption(new Option("show-bt", "show-bt", false, "show the BT/BG IDs (business term identifiers) in the visualization"));
 			options.addOption(new Option("out", "out", true, "which output file to write to"));
 			options.addOption(new Option("no-notices", "no-notices", false, "suppress non-fatal errors"));
 			options.addOption(new Option("no-arithmetic-check", "no-arithmetic-check", false, "skip the arithmetic recalculation check during validation"));
+			options.addOption(new Option("fail-on-warnings", "fail-on-warnings", false, "treat validation warnings as errors"));
 			options.addOption(
 					new Option("logAppend", "logAppend", true, "freeform text to be appended to log messages"));
 			options.addOption(
@@ -431,8 +438,10 @@ public class Main {
 				String outName = cmd.getOptionValue("out");
 				String format = cmd.getOptionValue("format");
 				String lang = cmd.getOptionValue("language");
+				Boolean showBT = cmd.hasOption("show-bt") ? Boolean.TRUE : null;
 				boolean noNotices = cmd.hasOption("no-notices");
 				boolean noArithmeticCheck = cmd.hasOption("no-arithmetic-check");
+				boolean failOnWarnings = cmd.hasOption("fail-on-warnings");
 				boolean LogAsPDF = cmd.hasOption("log-as-pdf");
 				String profileID = cmd.getOptionValue("profileID");
 				String customizationID = cmd.getOptionValue("customizationID");
@@ -469,10 +478,10 @@ public class Main {
 					performConvert(sourceName, outName);
 					optionsRecognized = true;
 				} else if (action != null && action.equals("pdf")) {
-					performVisualization(sourceName, lang, outName, true);
+					performVisualization(sourceName, lang, outName, true, showBT);
 					optionsRecognized = true;
 				} else if (action != null && action.equals("visualize")) {
-					performVisualization(sourceName, lang, outName, false);
+					performVisualization(sourceName, lang, outName, false, showBT);
 					optionsRecognized = true;
 				} else if (action != null && action.equals("upgrade")) {
 					performUpgrade(sourceName, outName);
@@ -481,11 +490,11 @@ public class Main {
 					performUBL(sourceName, outName, profileID, customizationID);
 					optionsRecognized = true;
 				} else if (action != null && action.equals("validate")) {
-					optionsRecognized = performValidate(sourceName, noNotices, noArithmeticCheck, cmd.getOptionValue("logAppend"), LogAsPDF);
+					optionsRecognized = performValidate(sourceName, noNotices, noArithmeticCheck, failOnWarnings, cmd.getOptionValue("logAppend"), LogAsPDF);
 				} else if (action != null && action.equals("validateExpectValid")) {
-					optionsRecognized = performValidateExpect(true, directoryName, excludedFilenames);
+					optionsRecognized = performValidateExpect(true, directoryName, excludedFilenames, failOnWarnings);
 				} else if (action != null && action.equals("validateExpectInvalid")) {
-					optionsRecognized = performValidateExpect(false, directoryName, excludedFilenames);
+					optionsRecognized = performValidateExpect(false, directoryName, excludedFilenames, failOnWarnings);
 				}
 
 			} catch (UnrecognizedOptionException ex) {
@@ -508,7 +517,7 @@ public class Main {
 
 	}
 
-	private static boolean performValidate(String sourceName, boolean noNotices, boolean noArithmeticCheck, String logAppend, boolean createLogAsPDF) throws UnsupportedEncodingException {
+	private static boolean performValidate(String sourceName, boolean noNotices, boolean noArithmeticCheck, boolean failOnWarnings, String logAppend, boolean createLogAsPDF) {
 		boolean optionsRecognized;
 		if (sourceName == null) {
 			sourceName = getFilenameFromUser("Source PDF or XML", "invoice.pdf", "pdf|xml", true, false);
@@ -522,6 +531,9 @@ public class Main {
 		}
 		if (noArithmeticCheck) {
 			zfv.disableArithmeticCheck();
+		}
+		if (failOnWarnings) {
+			zfv.enableFailOnWarnings();
 		}
 
 		String validationResultXML = zfv.validate(sourceName);
@@ -540,8 +552,11 @@ public class Main {
 		return optionsRecognized;
 	}
 
-	private static boolean performValidateExpect(boolean valid, String dirName, String[] excludedFiles) {
+	private static boolean performValidateExpect(boolean valid, String dirName, String[] excludedFiles, boolean failOnWarnings) {
 		ValidatorFileWalker zfWalk = new ValidatorFileWalker(valid, excludedFiles);
+		if (failOnWarnings) {
+			zfWalk.enableFailOnWarnings();
+		}
 		Path startingDir = Paths.get(dirName);
 		try {
 			Files.walkFileTree(startingDir, zfWalk);
@@ -771,6 +786,20 @@ public class Main {
 				throw new Exception(String.format("Unknown version '%i'", zfIntVersion));
 			}
 
+			byte[] xmlContent = Files.readAllBytes(Paths.get(xmlName));
+			if (format.equals("zf") && zfIntVersion == 2 || format.equals("fx")) {
+				// The XMP fx:ConformanceLevel has to match the profile of the embedded XML
+				// (Factur-X BR-HYBRID-15), so the guideline ID (BT-24) in the XML wins over --profile.
+				Profile xmlProfile = getProfileOfXML(standard, xmlContent);
+				if (xmlProfile != null && !xmlProfile.getName().equals(zfConformanceLevelProfile.getName())) {
+					System.err.println("Warning: the XML declares the profile " + xmlProfile.getName()
+						+ " (" + xmlProfile.getID() + "), but " + zfConformanceLevelProfile.getName()
+						+ " was requested. Using " + xmlProfile.getName()
+						+ " so that the PDF metadata matches the embedded XML.");
+					zfConformanceLevelProfile = xmlProfile;
+				}
+			}
+
 			// All params are good! continue...
 			if (format.equals("ox")) {
 				ze = new OXExporterFromA1();
@@ -799,7 +828,11 @@ public class Main {
 					.setZUGFeRDVersion(zfIntVersion)
 					.setCreator(System.getProperty("user.name")).setProfile(zfConformanceLevelProfile);
 
-			if (format.equals("zf")) {
+			if (format.equals("zf") && zfIntVersion == 1) {
+				// Only ZUGFeRD 1 has metadata of its own. Since ZUGFeRD 2.1, ZUGFeRD 2 uses the
+				// Factur-X conventions for the hybrid PDF: the file name factur-x.xml, the XMP
+				// prefix fx, its namespace and fx:Version 1.0 (Factur-X BR-HYBRID-04/05/08/10/13).
+				// The ZUGFeRD 2.0 conventions (zugferd-invoice.xml, prefix zf) are rejected today.
 				ze.disableFacturX();
 			}
 
@@ -808,7 +841,7 @@ public class Main {
 						attachment.getRelation());
 			}
 
-			ze.setXML(Files.readAllBytes(Paths.get(xmlName)));
+			ze.setXML(xmlContent);
 
 			ze.export(outName);
 			System.out.println("Written to " + outName);
@@ -823,6 +856,33 @@ public class Main {
 				ze.close();
 			}
 		}
+	}
+
+	/**
+	 * Finds the ZUGFeRD 2 / Factur-X profile that the guideline ID (BT-24) of a CII invoice declares.
+	 *
+	 * @param standard the standard whose profiles are searched
+	 * @param xml the CII invoice
+	 * @return the declared profile, or null if the XML declares none that is known
+	 */
+	static Profile getProfileOfXML(EStandard standard, byte[] xml) {
+		java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+			"GuidelineSpecifiedDocumentContextParameter>\\s*<(?:\\w+:)?ID>\\s*([^<\\s]+)\\s*</")
+			.matcher(new String(xml, StandardCharsets.UTF_8));
+		if (!matcher.find()) {
+			return null;
+		}
+		String guideline = matcher.group(1);
+		if (guideline.contains("urn:xeinkauf.de:kosit:xrechnung")) {
+			return Profiles.getByName(standard, "XRECHNUNG", 2);
+		}
+		for (String name : new String[]{"MINIMUM", "BASICWL", "BASIC", "EN16931", "EXTENDED", "EXTENDED-CTC-FR"}) {
+			Profile profile = Profiles.getByName(standard, name, 2);
+			if (profile != null && guideline.equals(profile.getID())) {
+				return profile;
+			}
+		}
+		return null;
 	}
 
 	private static void performMetrics(String directoryName, boolean filesFromStdIn, boolean ignoreFileExt)
@@ -863,7 +923,13 @@ public class Main {
 		System.out.println(sr.getSummaryLine());
 	}
 
-	private static void performVisualization(String sourceName, String lang, String outName, boolean intoPDF) {
+	/***
+	 * @param showBT true if --show-bt was given, null if not: then the user is asked if other parameters
+	 *               are asked interactively as well, otherwise BT/BG IDs are not shown
+	 */
+	private static void performVisualization(String sourceName, String lang, String outName, boolean intoPDF, Boolean showBT) {
+		// interactive if the user has to be prompted for any of the other parameters
+		boolean interactive = sourceName == null || lang == null || outName == null;
 		// Get params from user if not already defined
 		if (sourceName == null) {
 			sourceName = getFilenameFromUser("ZUGFeRD XML source", "factur-x.xml", "xml", true, false);
@@ -892,6 +958,20 @@ public class Main {
 			System.out.println("Target set to " + outName);
 		}
 
+		if (showBT == null) {
+			showBT = Boolean.FALSE;
+			if (interactive) {
+				try {
+					String answer = getStringFromUser("Show BT/BG IDs (business term identifiers)", "false", "(?i)true|false|yes|no|y|n");
+					showBT = answer.equalsIgnoreCase("true") || answer.equalsIgnoreCase("yes") || answer.equalsIgnoreCase("y");
+				} catch (Exception e) {
+					LOGGER.error(e.getMessage(), e);
+				}
+			}
+		} else {
+			System.out.println("Show BT/BG IDs set to " + showBT);
+		}
+
 		// Verify params
 		try {
 			ensureFileExists(sourceName);
@@ -902,8 +982,9 @@ public class Main {
 			LOGGER.error(e.getMessage(), e);
 		}
 
-		ZUGFeRDVisualizer zvi = new ZUGFeRDVisualizer();
+		ZUGFeRDVisualizer zvi = new ZUGFeRDVisualizer().setShowBTs(showBT);
 		String xml = null;
+		boolean success = false;
 		try {
 			ZUGFeRDVisualizer.Language langCode = ZUGFeRDVisualizer.Language.EN;
 			if (lang.equalsIgnoreCase("de")) {
@@ -914,13 +995,23 @@ public class Main {
 			}
 			if (!intoPDF) {
 				xml = zvi.visualize(sourceName, langCode);
+				if (xml == null) {
+					throw new IOException("Visualization of " + sourceName + " failed");
+				}
 				Files.write(Paths.get(outName), xml.getBytes());
 			} else {
 				zvi.toPDF(sourceName, outName, langCode);
+				if (!Files.exists(Paths.get(outName)) || Files.size(Paths.get(outName)) == 0) {
+					throw new IOException("PDF visualization of " + sourceName + " failed, no PDF written");
+				}
 			}
+			success = true;
 		} catch (Exception e) {
 			LOGGER.error(e.getMessage(), e);
 			System.err.println(e.getMessage());
+		}
+		if (!success) {
+			System.exit(-1);
 		}
 		System.out.println("Written to " + outName);
 

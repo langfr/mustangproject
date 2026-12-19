@@ -68,6 +68,9 @@ import org.mustangproject.FileAttachment;
 import javax.activation.DataSource;
 import javax.activation.FileDataSource;
 
+/**
+ * exporter creating an Order-X PDF/A-3 from a PDF/A-3
+ */
 public class OXExporterFromA3 extends ZUGFeRDExporterFromA3 {
 
 	protected String orderXDocumentType = "ORDER";
@@ -85,6 +88,9 @@ public class OXExporterFromA3 extends ZUGFeRDExporterFromA3 {
 	 */
 	private boolean attachZUGFeRDHeaders = true;
 
+	/**
+	 * creates an exporter with the default ZUGFeRD version
+	 */
 	public OXExporterFromA3() {
 		super();
 	}
@@ -399,6 +405,21 @@ public class OXExporterFromA3 extends ZUGFeRDExporterFromA3 {
 		return this;
 	}
 
+	@Override
+	public OXExporterFromA3 setTitle(String title) {
+		return (OXExporterFromA3) super.setTitle(title);
+	}
+
+	@Override
+	public OXExporterFromA3 setSubject(String subject) {
+		return (OXExporterFromA3) super.setSubject(subject);
+	}
+
+	@Override
+	public OXExporterFromA3 setKeywords(String keywords) {
+		return (OXExporterFromA3) super.setKeywords(keywords);
+	}
+
 	/**
 	 * Sets the property orderXDocumentType.
 	 *
@@ -543,7 +564,7 @@ public class OXExporterFromA3 extends ZUGFeRDExporterFromA3 {
 				throw new RuntimeException(ex);
 			}
 		}
-		pdfaid.setPart(3);
+		pdfaid.setPart(Integer.valueOf(3));
 	}
 
 	@Override

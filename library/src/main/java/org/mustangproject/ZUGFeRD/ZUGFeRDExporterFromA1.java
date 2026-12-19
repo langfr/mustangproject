@@ -30,6 +30,9 @@ import org.mustangproject.EStandard;
 
 import javax.activation.DataSource;
 
+/**
+ * exporter creating a ZUGFeRD/Factur-X PDF/A-3 from a PDF/A-1
+ */
 public class ZUGFeRDExporterFromA1 extends ZUGFeRDExporterFromA3 {
 
 	private static boolean isValidA1(DataSource dataSource) throws IOException {
@@ -109,6 +112,18 @@ public class ZUGFeRDExporterFromA1 extends ZUGFeRDExporterFromA3 {
 		return (ZUGFeRDExporterFromA1) super.setProducer(producer);
 	}
 	@Override
+	public ZUGFeRDExporterFromA1 setTitle(String title) {
+		return (ZUGFeRDExporterFromA1) super.setTitle(title);
+	}
+	@Override
+	public ZUGFeRDExporterFromA1 setSubject(String subject) {
+		return (ZUGFeRDExporterFromA1) super.setSubject(subject);
+	}
+	@Override
+	public ZUGFeRDExporterFromA1 setKeywords(String keywords) {
+		return (ZUGFeRDExporterFromA1) super.setKeywords(keywords);
+	}
+	@Override
 	public ZUGFeRDExporterFromA1 setZUGFeRDVersion(EStandard est, int version) {
 		return (ZUGFeRDExporterFromA1) super.setZUGFeRDVersion(est, version);
 	}
@@ -125,6 +140,10 @@ public class ZUGFeRDExporterFromA1 extends ZUGFeRDExporterFromA3 {
 	public ZUGFeRDExporterFromA1 disableAutoClose(boolean disableAutoClose) {
 		return (ZUGFeRDExporterFromA1) super.disableAutoClose(disableAutoClose);
 	}
+	/**
+	 * only convert the PDF/A-1 to PDF/A-3, without adding ZUGFeRD/Factur-X XML and metadata
+	 * @return fluent setter
+	 */
 	public ZUGFeRDExporterFromA1 convertOnly() {
 		setAttachZUGFeRDHeaders(false);
 		return this;

@@ -70,6 +70,7 @@ import org.xml.sax.SAXException;
 public class XRTest {
 	private static final String TARGET_XML = "./target/testout-XR.xml";
 	private static final String TARGET_EDGE_XML = "./target/testout-XR-Edge.xml";
+	private static final String TARGET_XML_BUYER_WITHOUT_STREET = "./target/testout-XR-BWS.xml";
 
 	private final SimpleDateFormat sdfISO = new SimpleDateFormat("yyyy-MM-dd");
 
@@ -84,10 +85,14 @@ public class XRTest {
 		String sellerID = "aSellerTradePartyID";
 		i.getSender().setLegalOrganisation(new LegalOrganisation(legalOrgID));
 		i.getSender().setID(sellerID);
+		i.addAllowance(new Allowance().setPercent(new BigDecimal("10")).setTaxRateApplicablePercent(new BigDecimal("19")).setReason("Rabatt"));
+		i.addCharge(new Charge().setPercent(new BigDecimal("20")).setTaxRateApplicablePercent(new BigDecimal("19")).setReason("Express-Lieferung"));
+
 		ZUGFeRD2PullProvider zf2p = new ZUGFeRD2PullProvider();
 		zf2p.setProfile(Profiles.getByName("XRechnung"));
 		zf2p.generateXML(i);
 		String theXML = new String(zf2p.getXML(), StandardCharsets.UTF_8);
+
 		assertTrue(theXML.contains("<rsm:CrossIndustryInvoice"));
 		assertTrue(theXML.contains("<ram:ID>" + sellerID + "</ram:ID>")); // must be possible without scheme #
 		assertTrue(theXML.contains("<ram:ID>" + legalOrgID + "</ram:ID>")); // must be possible without scheme #
@@ -97,12 +102,10 @@ public class XRTest {
 
 		assertThat(theXML).valueByXPath("//*[local-name()='DuePayableAmount']")
 			.asDouble()
-			.isEqualTo(1);
+			.isEqualTo(1.12);
 
-		try {
-			BufferedWriter writer = Files.newBufferedWriter(Paths.get(TARGET_XML));
+		try (BufferedWriter writer = Files.newBufferedWriter(Paths.get(TARGET_XML))) {
 			writer.write(theXML);
-			writer.close();
 		} catch (IOException e) {
 			e.printStackTrace();
 		}
@@ -158,10 +161,8 @@ public class XRTest {
 			.asDouble()
 			.isEqualTo(1);
 
-		try {
-			BufferedWriter writer = Files.newBufferedWriter(Paths.get(TARGET_EDGE_XML));
+		try (BufferedWriter writer = Files.newBufferedWriter(Paths.get(TARGET_EDGE_XML))) {
 			writer.write(theXML);
-			writer.close();
 		} catch (IOException e) {
 			e.printStackTrace();
 		}
@@ -277,16 +278,14 @@ public class XRTest {
 		assertTrue(theXML.contains("<rsm:CrossIndustryInvoice"));
 		assertThat(theXML).valueByXPath("count(//*[local-name()='IncludedSupplyChainTradeLineItem'])")
 			.asInt()
-			.isEqualTo(1); //2 errors are OK because there is a known bug
+			.isEqualTo(1);
 
 
 		assertThat(theXML).valueByXPath("//*[local-name()='DuePayableAmount']")
 			.asDouble()
 			.isEqualTo(1);
-		try {
-			BufferedWriter writer = Files.newBufferedWriter(Paths.get(TARGET_XML));
+		try (BufferedWriter writer = Files.newBufferedWriter(Paths.get(TARGET_XML_BUYER_WITHOUT_STREET))) {
 			writer.write(theXML);
-			writer.close();
 		} catch (IOException e) {
 			e.printStackTrace();
 		}
@@ -331,7 +330,7 @@ public class XRTest {
 		String number = "123";
 		String amountStr = "1.00";
 		BigDecimal amount = new BigDecimal(amountStr);
-		Invoice i = new Invoice().setDueDate(new java.util.Date()).setIssueDate(new java.util.Date()).setDeliveryDate(new java.util.Date())
+		Invoice i = new Invoice().setDueDate(new Date()).setIssueDate(new Date()).setDeliveryDate(new Date())
 			.setSender(new TradeParty(orgname, "teststr", "55232", "teststadt", "DE").addTaxID("DE4711").addVATID("DE0815").setEmail("info@example.org").setContact(new org.mustangproject.Contact("Hans Test", "+49123456789", "test@example.org")).addBankDetails(new org.mustangproject.BankDetails("DE12500105170648489890", "COBADEFXXX")))
 			.setRecipient(recipient)
 			.setReferenceNumber("991-01484-64")//leitweg-id
@@ -369,7 +368,7 @@ public class XRTest {
 		BigDecimal itemAmount = new BigDecimal("100.00");
 
 		Invoice invoice = new Invoice()
-			.setDueDate(new java.util.Date()).setIssueDate(new java.util.Date()).setDeliveryDate(new java.util.Date())
+			.setDueDate(new Date()).setIssueDate(new Date()).setDeliveryDate(new Date())
 			.setSender(new TradeParty(orgname, "Seller Street 1", "10000", "Test City", "DE")
 				.setID("SELLER-001").addTaxID("DE000000000"))
 			.setRecipient(recipient)
@@ -479,7 +478,7 @@ public class XRTest {
 		String number = "123";
 		String amountStr = "1.00";
 		BigDecimal amount = new BigDecimal(amountStr);
-		return new Invoice().setDueDate(new java.util.Date()).setIssueDate(new java.util.Date()).setDeliveryDate(new java.util.Date())
+		return new Invoice().setDueDate(new Date()).setIssueDate(new Date()).setDeliveryDate(new Date())
 			.setSender(new TradeParty(orgname, "teststr", "55232", "teststadt", "DE").addTaxID("DE4711").addVATID("DE0815").setEmail("info@example.org").setContact(new org.mustangproject.Contact("Hans Test", "+49123456789", "test@example.org")).addBankDetails(new org.mustangproject.BankDetails("DE12500105170648489890", "COBADEFXXX")))
 			.setRecipient(recipient)
 			.setReferenceNumber("991-01484-64")//leitweg-id

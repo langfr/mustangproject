@@ -106,7 +106,8 @@ public class Charge extends TradeTax<Charge> implements IZUGFeRDAllowanceCharge 
 	}
 
 	/***
-	 * if relative charge: percent to increase the item
+	 * If relative charge: percent to increase the item
+	 * For XRechnung: it's mandatory to set also the basisAmount, otherwise both values will not appear in the invoice xml.
 	 * @param percent as bigdecimal
 	 * @return fluid setter
 	 */
@@ -121,8 +122,9 @@ public class Charge extends TradeTax<Charge> implements IZUGFeRDAllowanceCharge 
 	}
 
 	/***
-	 * sets a potential basis for the potential percentage
-	 * @param basis the basis amount
+	 * If relative allowance: basisAmount the percent value is applied to.
+	 * For XRechnung: it's mandatory to set also the percent, otherwise both values will not appear in the invoice xml.
+	 * @param basis as bigdecimal
 	 * @return fluid setter
 	 */
 	public Charge setBasisAmount(BigDecimal basis) {
@@ -159,6 +161,10 @@ public class Charge extends TradeTax<Charge> implements IZUGFeRDAllowanceCharge 
 		}
 	}
 
+	/**
+	 * @return the absolute amount of this charge, null if it is a percentual charge
+	 * @throws RuntimeException if neither total amount nor percent have been set
+	 */
 	public BigDecimal getTotalAmount() {
 		if (totalAmount != null) {
 			return totalAmount;
@@ -247,7 +253,7 @@ public class Charge extends TradeTax<Charge> implements IZUGFeRDAllowanceCharge 
 
 	/**
 	 * @deprecated use setTaxCategoryCode(String) instead.
-	 * @param taxCategoryCode
+	 * @param taxCategoryCode the VAT category code, e.g. S
 	 * @return fluent setter
 	 */
 	@Deprecated

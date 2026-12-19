@@ -30,6 +30,9 @@ import com.fasterxml.jackson.annotation.JsonSetter;
 public class Product implements IZUGFeRDExportableProduct {
 	private static final HashMap<String, HashMap<String, String>> unitAbbrevs = new HashMap<>();
 
+	/**
+	 * product instance, i.e. batch and serial number of a product
+	 */
 	public static class TradeProductInstanceType implements ITradeProductInstanceType {
 		private SchemedID batchID;
 		private SchemedID supplierAssignedSerialID;
@@ -67,7 +70,7 @@ public class Product implements IZUGFeRDExportableProduct {
 		}
 	}
 
-	protected String unit, name, sellerAssignedID, buyerAssignedID;
+	protected String unit, name, sellerAssignedID, buyerAssignedID, industryAssignedID;
 	protected String description;
 	protected String taxExemptionReason;
 	protected String taxExemptionReasonCode;
@@ -109,6 +112,10 @@ public class Product implements IZUGFeRDExportableProduct {
 		this.description = description;
 	}
 
+	/**
+	 * create a product from the XML of an imported CII or UBL invoice
+	 * @param node the product (e.g. ram:SpecifiedTradeProduct) node
+	 */
 	public Product(Node node) {
 		NodeMap nodeMap = new NodeMap(node);
 
@@ -255,6 +262,10 @@ public class Product implements IZUGFeRDExportableProduct {
 		}
 	}
 
+	/**
+	 * @param schemedID the global ID of the product (BT-157), e.g. a GTIN
+	 * @return fluent setter
+	 */
 	public Product addGlobalID(SchemedID schemedID) {
 		globalId = schemedID;
 		return this;
@@ -330,6 +341,21 @@ public class Product implements IZUGFeRDExportableProduct {
 	 */
 	public Product setSellerAssignedID(String sellerAssignedID) {
 		this.sellerAssignedID = sellerAssignedID;
+		return this;
+	}
+
+	@Override
+	public String getIndustryAssignedID() {
+		return industryAssignedID;
+	}
+
+	/***
+	 * how the manufacturer/producer identifies this type of product
+	 * @param industryAssignedID a unique String
+	 * @return fluent setter
+	 */
+	public Product setIndustryAssignedID(String industryAssignedID) {
+		this.industryAssignedID = industryAssignedID;
 		return this;
 	}
 
@@ -459,6 +485,10 @@ public class Product implements IZUGFeRDExportableProduct {
 		return this.countryOfOrigin;
 	}
 
+	/**
+	 * @param countryOfOrigin the two character country ISO code of origin (BT-159)
+	 * @return fluent setter
+	 */
 	public Product setCountryOfOrigin(String countryOfOrigin) {
 		this.countryOfOrigin = countryOfOrigin;
 		return this;
@@ -486,6 +516,11 @@ public class Product implements IZUGFeRDExportableProduct {
 		}
 	}
 
+	/**
+	 * set the product attributes (BG-32), replacing all existing ones
+	 * @param attributes the attributes, name and value
+	 * @return fluent setter
+	 */
 	public Product setAttributes(Map<String, String> attributes) {
 		this.attributes.clear();
 		if (attributes != null) {
@@ -499,11 +534,20 @@ public class Product implements IZUGFeRDExportableProduct {
 		return this;
 	}
 
+	/**
+	 * @param characteristic the product attribute to add
+	 * @return fluent setter
+	 */
 	public Product addCharacteristic(ProductCharacteristicType characteristic) {
 		this.attributes.put(characteristic.getDescription(), characteristic);
 		return this;
 	}
 
+	/**
+	 * @param name the name of the product attribute (BT-160)
+	 * @param value the value of the product attribute (BT-161)
+	 * @return fluent setter
+	 */
 	public Product addAttribute(String name, String value) {
 		ProductCharacteristicType characteristic = new ProductCharacteristicType();
 		characteristic.setDescription(name);
@@ -599,11 +643,19 @@ public class Product implements IZUGFeRDExportableProduct {
 		return this;
 	}
 
+	/**
+	 * @param e the product charge to add
+	 * @return fluent setter
+	 */
 	public Product addCharge(Charge e) {
 		charges.add(e);
 		return this;
 	}
 
+	/**
+	 * @param a the product allowance to add
+	 * @return fluent setter
+	 */
 	public Product addAllowance(Allowance a) {
 		allowances.add(a);
 		return this;
@@ -711,6 +763,12 @@ public class Product implements IZUGFeRDExportableProduct {
 
 
 
+	/**
+	 * @param language the language, e.g. de
+	 * @param unitcode the UN/ECE unit code, e.g. C62
+	 * @return the human readable abbreviation of the unit, e.g. Stk., or the unit code if there is no abbreviation
+	 * @throws RuntimeException if the language is not supported
+	 */
 	public static String getHumanReadableUnit(String language, String unitcode) {
 		if (!unitAbbrevs.containsKey(language)) {
 			throw new RuntimeException("Language unknown");

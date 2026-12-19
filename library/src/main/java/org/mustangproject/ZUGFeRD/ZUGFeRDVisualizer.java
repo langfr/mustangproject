@@ -20,63 +20,40 @@
  */
 package org.mustangproject.ZUGFeRD;
 
-import com.helger.commons.io.stream.StreamHelper;
-import javax.xml.parsers.ParserConfigurationException;
 
 import org.apache.commons.io.IOUtils;
-import org.apache.fop.apps.FOPException;
-import org.apache.fop.apps.FOUserAgent;
-import org.apache.fop.apps.Fop;
-import org.apache.fop.apps.FopFactory;
-import org.apache.fop.apps.FopFactoryBuilder;
-import org.apache.fop.apps.io.ResourceResolverFactory;
-import org.apache.fop.configuration.Configuration;
-import org.apache.fop.configuration.ConfigurationException;
-import org.apache.fop.configuration.DefaultConfigurationBuilder;
-import org.apache.xmlgraphics.util.MimeConstants;
-import org.mustangproject.ClasspathResolverURIAdapter;
 import org.mustangproject.EStandard;
-import org.mustangproject.XMLTools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.w3c.dom.Document;
-import org.w3c.dom.Element;
-import org.xml.sax.InputSource;
 
-import javax.xml.parsers.DocumentBuilder;
 import javax.xml.transform.Result;
-import javax.xml.transform.Source;
 import javax.xml.transform.Templates;
 import javax.xml.transform.Transformer;
-import javax.xml.transform.TransformerConfigurationException;
 import javax.xml.transform.TransformerException;
-import javax.xml.transform.TransformerFactory;
-import javax.xml.transform.URIResolver;
-import javax.xml.transform.sax.SAXResult;
 import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 
-import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.PipedInputStream;
-import java.io.PipedOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.util.EnumMap;
-import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
 
+/**
+ * renders invoice XML as HTML or PDF.
+ * <p>
+ * The stylesheets are compiled on first use only and then cached for the lifetime of the JVM,
+ * shared between all instances, so creating a new instance per invoice is cheap.
+ */
 public class ZUGFeRDVisualizer {
 
+	/**
+	 * the language of the rendering
+	 */
 	public enum Language {
 		EN,
 		FR,
@@ -84,403 +61,289 @@ public class ZUGFeRDVisualizer {
 	}
 
 	static final ClassLoader CLASS_LOADER = ZUGFeRDVisualizer.class.getClassLoader();
-	private static final String RESOURCE_PATH = "";
 	private static final Logger LOGGER = LoggerFactory.getLogger(ZUGFeRDVisualizer.class);
-	// private static File createTempFileResult(final Transformer transformer, final
-	// StreamSource toTransform,
-	// final String suffix) throws TransformerException, IOException {
-	// File result = File.createTempFile("ZUV_", suffix);
-	// result.deleteOnExit();
-	//
-	// try (FileOutputStream fos = new FileOutputStream(result)) {
-	// transformer.transform(toTransform, new StreamResult(fos));
-	// }
-	// return result;
-	// }
-	private TransformerFactory mFactory;
-	private Templates mXsltXRTemplate;
-	private Templates mXsltUBLTemplate;
-	private Templates mXsltUBLCreditNoteTemplate;
-	private Templates mXsltCIOTemplate;
-	private EnumMap<Language, Templates> mXsltHTMLTemplates;
-	private Templates mXsltPDFTemplate;
-	private Templates mXsltZF1HTMLTemplate;
 
+	private static final String XSL_UBL = "stylesheets/ubl-invoice-xr.xsl";
+	private static final String XSL_UBL_CREDITNOTE = "stylesheets/ubl-creditnote-xr.xsl";
+	private static final String XSL_CIO = "stylesheets/cio-xr.xsl";
+	private static final String XSL_ZF1_HTML = "stylesheets/ZUGFeRD_1p0_c1p0_s1p0.xslt";
+	private static final String XSL_XR_PDF = "stylesheets/xr-pdf.xsl";
+	/** the extended stylesheet includes further stylesheets from its own directory, so it needs a systemId */
+	private static final String XSL_CII_HTML = "stylesheets/visualization-extended/ZUGFeRD_EXTENDED_html.xsl";
+	/** the FO stylesheet reads its embedded labels and code lists via document(''), so it needs a systemId */
+	private static final String XSL_CII_FO = "stylesheets/visualization-extended/ZUGFeRD_EXTENDED_fo.xsl";
+
+	private boolean showBTs;
+
+	/**
+	 * creates a visualizer
+	 */
 	public ZUGFeRDVisualizer() {
-		mFactory = XMLTools.getTransformerFactory();
-		mFactory.setURIResolver(new ClasspathResourceURIResolver());
+		// stylesheets are compiled lazily, see VisualizationResources
 	}
 
 	/***
-	 * returns which standard is used, CII or UBL
-	 * @param fis inputstream (will be consumed)
-	 * @return (facturx = cii)
-	 */
-	private EStandard findOutStandardFromRootNode(InputStream fis)
-		throws ParserConfigurationException {
-
-		String zf1Signature = "CrossIndustryDocument";
-		String zf2Signature = "CrossIndustryInvoice";
-		String ublSignature = "Invoice";
-		String ublCreditNoteSignature = "CreditNote";
-		String cioSignature = "SCRDMCCBDACIOMessageStructure";
-
-		try {
-			DocumentBuilder db = XMLTools.getDocumentBuilder(true);
-			Document doc = db.parse(new InputSource(fis));
-			Element root = doc.getDocumentElement();
-			if (root.getLocalName().equals(zf1Signature)) {
-				return EStandard.ZUGFERD;
-			} else if (root.getLocalName().equals(zf2Signature)) {
-				return EStandard.FACTUR_X;
-			} else if (root.getLocalName().equals(ublSignature)) {
-				return EStandard.UBL;
-			} else if (root.getLocalName().equals(ublCreditNoteSignature)) {
-				return EStandard.UBL_CREDITNOTE;
-			} else if (root.getLocalName().equals(cioSignature)) {
-				return EStandard.ORDER_X;
-			}
-		} catch (Exception e) {
-			LOGGER.error("Failed to recognize standard", e);
-		}
-		return null;
+	 * display business term IDs next to field names
+	 * */
+	public ZUGFeRDVisualizer setShowBTs(boolean showBTs) {
+		this.showBTs = showBTs;
+		return this;
 	}
 
+
+	/**
+	 * @param xmlFilename the name of the XML file
+	 * @param lang the language of the rendering
+	 * @return the invoice rendered as HTML
+	 * @throws IOException if the file can not be read
+	 * @throws TransformerException if the transformation fails
+	 */
 	public String visualize(String xmlFilename, Language lang)
-		throws IOException, TransformerException, ParserConfigurationException {
+		throws IOException, TransformerException {
 		try (FileInputStream fis = new FileInputStream(xmlFilename)) {
 			return visualize(fis, lang);
 		}
 	}
 
-	public String visualize(InputStream inputXml, Language lang)
-		throws IOException, TransformerException, ParserConfigurationException {
-		initTemplates(lang);
-
-		String fileContent = new String(IOUtils.toByteArray(inputXml), StandardCharsets.UTF_8);
-		EStandard thestandard = findOutStandardFromRootNode(new ByteArrayInputStream(fileContent.getBytes(StandardCharsets.UTF_8)));
-		ByteArrayOutputStream htmlOutput = new ByteArrayOutputStream();
-
-
-		ByteArrayInputStream xmlContentStream = new ByteArrayInputStream(fileContent.getBytes(StandardCharsets.UTF_8));
-
-		if (thestandard == EStandard.ZUGFERD) {
-			applyZF1XSLT(xmlContentStream, htmlOutput);
-			return htmlOutput.toString(StandardCharsets.UTF_8.name());
-		} else if (thestandard == EStandard.FACTUR_X) {
-			//zf2 or fx
-			applyZF2XSLT(xmlContentStream, htmlOutput);
-		} else if (thestandard == EStandard.UBL) {
-			//zf2 or fx
-			applyUBL2XSLT(xmlContentStream, htmlOutput);
-		} else if (thestandard == EStandard.UBL_CREDITNOTE) {
-			//zf2 or fx
-			applyUBLCreditNote2XSLT(xmlContentStream, htmlOutput);
-		} else if (thestandard == EStandard.ORDER_X) {
-			//zf2 or fx
-			applyCIO2XSLT(xmlContentStream, htmlOutput);
-		} else {
-			throw new IllegalArgumentException("File does not look like CII or UBL");
-		}
-		Optional<InputStream> in = copyStream(htmlOutput);
-		ByteArrayOutputStream htmlOutStream = new ByteArrayOutputStream();
-		if (in.isPresent()) {
-			applyXSLTToHTML(in.get(), htmlOutStream, lang);
-		}
-
-		return htmlOutStream.toString(StandardCharsets.UTF_8.name());
-	}
-
 	/**
-	 * TODO: jstaerk: why not copy with that simple call: new ByteArrayInputStream(byteArrayOutputStream.toByteArray()) ?
+	 * @param inputXml the XML, the stream is not closed
+	 * @param lang the language of the rendering
+	 * @return the invoice rendered as HTML
+	 * @throws IOException if the stream can not be read
+	 * @throws TransformerException if the transformation fails
 	 */
-	private Optional<InputStream> copyStream(ByteArrayOutputStream byteArrayOutputStream) {
-		// take the copy of the stream and re-write it to an InputStream
-		PipedInputStream in = new PipedInputStream();
+	public String visualize(InputStream inputXml, Language lang)
+		throws IOException, TransformerException {
+		byte[] xml = IOUtils.toByteArray(inputXml);
+
 		try {
-			PipedOutputStream out = new PipedOutputStream(in);
-			new Thread(() -> {
-				try {
-					// write the original OutputStream to the PipedOutputStream
-					// note that in order for the below method to work, you need
-					// to ensure that the data has finished writing to the
-					// ByteArrayOutputStream
-					byteArrayOutputStream.writeTo(out);
-				} catch (IOException e) {
-					LOGGER.error("Failed to write to stream", e);
-				} finally {
-					// close the PipedOutputStream here because we're done writing data
-					// once this thread has completed its run
-					StreamHelper.close(out);
-				}
-			}).start();
-		} catch (IOException e1) {
-			LOGGER.error("Failed to create HTML", e1);
-			return Optional.empty();
+			EStandard thestandard = detectStandard(xml);
+
+			ByteArrayOutputStream htmlOutput = new ByteArrayOutputStream();
+			ByteArrayInputStream xmlContentStream = new ByteArrayInputStream(xml);
+
+			if (thestandard == EStandard.ZUGFERD) {
+				applyZF1XSLT(xmlContentStream, htmlOutput);
+				return htmlOutput.toString(StandardCharsets.UTF_8.name());
+			} else if (thestandard == EStandard.FACTUR_X) {
+				//zf2 or fx: the extended visualization creates the HTML in one step
+				applyCIIXSLT(xmlContentStream, htmlOutput, lang);
+				return htmlOutput.toString(StandardCharsets.UTF_8.name());
+			} else if (thestandard == EStandard.UBL) {
+				applyUBL2XSLT(xmlContentStream, htmlOutput);
+			} else if (thestandard == EStandard.UBL_CREDITNOTE) {
+				applyUBLCreditNote2XSLT(xmlContentStream, htmlOutput);
+			} else if (thestandard == EStandard.ORDER_X) {
+				applyCIO2XSLT(xmlContentStream, htmlOutput);
+			} else {
+				throw new IllegalArgumentException("File does not look like CII or UBL");
+			}
+			// second step: the intermediate XRechnung-like XML to HTML
+			ByteArrayOutputStream htmlOutStream = new ByteArrayOutputStream();
+			applyXSLTToHTML(new ByteArrayInputStream(htmlOutput.toByteArray()), htmlOutStream, lang);
+			return htmlOutStream.toString(StandardCharsets.UTF_8.name());
+
+		} catch (Exception e) {
+			LOGGER.error(e.getMessage(), e);
+			return null;
 		}
-		return Optional.of(in);
+
 	}
 
-
-	private void initTemplates(Language lang) throws TransformerConfigurationException {
-		if (mXsltXRTemplate == null) {
-			mXsltXRTemplate = mFactory.newTemplates(
-				new StreamSource(CLASS_LOADER.getResourceAsStream(RESOURCE_PATH + "stylesheets/cii-xr.xsl")));
-		}
-
-		if (mXsltHTMLTemplates == null) {
-			mXsltHTMLTemplates = new EnumMap<>(Language.class);
-		}
-		mXsltHTMLTemplates.putIfAbsent(lang, mFactory.newTemplates(new StreamSource(CLASS_LOADER.getResourceAsStream(RESOURCE_PATH + "stylesheets/xrechnung-html." + lang.name().toLowerCase() + ".xsl"))));
-		if (mXsltZF1HTMLTemplate == null) {
-			mXsltZF1HTMLTemplate = mFactory.newTemplates(new StreamSource(
-				CLASS_LOADER.getResourceAsStream(RESOURCE_PATH + "stylesheets/ZUGFeRD_1p0_c1p0_s1p0.xslt")));
-		}
+	/***
+	 * only the standard is needed here, so don't parse the whole invoice
+	 */
+	private static EStandard detectStandard(byte[] xml) throws Exception {
+		ZUGFeRDImporter zi = new ZUGFeRDImporter();
+		zi.setRawXML(xml, false);
+		return zi.getStandard();
 	}
 
-	protected String toFOP(String xmlFilename, Language lang)
-		throws IOException, TransformerException, ParserConfigurationException {
-		EStandard theStandard;
-		try (FileInputStream fis = new FileInputStream(xmlFilename)) {
-			theStandard = findOutStandardFromRootNode(fis);
-		}
-
-		try (FileInputStream fis = new FileInputStream(xmlFilename)) {
-			return toFOP(fis, theStandard, lang);
+	protected String toFOP(String xmlFilename, Language lang) {
+		try {
+			byte[] xml = Files.readAllBytes(Paths.get(xmlFilename));
+			return toFOP(new ByteArrayInputStream(xml), detectStandard(xml), lang);
+		} catch (Exception e) {
+			LOGGER.error(e.getMessage(), e);
+			return null;
 		}
 	}
 
 	protected String toFOP(InputStream is, EStandard theStandard, Language lang)
 		throws TransformerException, IOException {
-
-		try {
-			if (mXsltPDFTemplate == null) {
-				mXsltPDFTemplate = mFactory.newTemplates(
-					new StreamSource(CLASS_LOADER.getResourceAsStream(RESOURCE_PATH + "stylesheets/xr-pdf.xsl")));
-			}
-		} catch (TransformerConfigurationException ex) {
-			LOGGER.error("Failed to init XSLT templates", ex);
-		}
-
-		ByteArrayOutputStream iaos = new ByteArrayOutputStream();
-
-		//zf2 or fx
-		if (theStandard == EStandard.FACTUR_X) {
-			applyZF2XSLT(is, iaos);
-		} else if (theStandard == EStandard.UBL) {
-			applyUBL2XSLT(is, iaos);
-		} else if (theStandard == EStandard.UBL_CREDITNOTE) {
-			applyUBLCreditNote2XSLT(is, iaos);
-		}
-
-
-		Optional<InputStream> in = copyStream(iaos);
 		ByteArrayOutputStream baos = new ByteArrayOutputStream();
-		if (in.isPresent()) {
-			applyXSLTToPDF(in.get(), baos, lang);
-		}
+		writeFO(is, theStandard, lang, new StreamResult(baos));
 		return baos.toString(StandardCharsets.UTF_8.name());
 	}
 
+	/***
+	 * transforms the invoice into XSL-FO
+	 * @param is the invoice XML
+	 * @param theStandard the standard of the invoice
+	 * @param lang the language of the rendering
+	 * @param foResult where the XSL-FO is written to, e.g. directly into FOP
+	 */
+	private void writeFO(InputStream is, EStandard theStandard, Language lang, Result foResult)
+		throws TransformerException, IOException {
+		if (theStandard == EStandard.FACTUR_X) {
+			//zf2 or fx: the extended FO stylesheet already creates the final XSL-FO in one step
+			applyCIIFOPXSLT(is, foResult, lang);
+			return;
+		}
+		ByteArrayOutputStream iaos = new ByteArrayOutputStream();
+		if (theStandard == EStandard.UBL) {
+			applyUBL2XSLT(is, iaos);
+		} else if (theStandard == EStandard.UBL_CREDITNOTE) {
+			applyUBLCreditNote2XSLT(is, iaos);
+		} else {
+			throw new TransformerException("PDF rendering is not supported for " + theStandard);
+		}
+		applyXSLTToPDF(new ByteArrayInputStream(iaos.toByteArray()), foResult, lang);
+	}
+
+	/***
+	 * renders the invoice XML to PDF, the XSL-FO is streamed into FOP without being serialized
+	 */
+	private byte[] renderPDF(byte[] xml, Language lang) throws Exception {
+		EStandard theStandard = detectStandard(xml);
+		ByteArrayOutputStream pdf = new ByteArrayOutputStream();
+		VisualizationResources.renderPDF(pdf,
+			foResult -> writeFO(new ByteArrayInputStream(xml), theStandard, lang, foResult));
+		return pdf.toByteArray();
+	}
+
+	/**
+	 * render the invoice as PDF in German
+	 * @param xmlFilename the name of the XML file
+	 * @param pdfFilename the name of the PDF file to write
+	 */
 	public void toPDF(String xmlFilename, String pdfFilename) {
 		toPDF(xmlFilename, pdfFilename, Language.DE);
 	}
 
+	/**
+	 * @param xmlFilename the name of the XML file
+	 * @param pdfFilename the name of the PDF file to write
+	 * @param lang the language of the rendering
+	 */
 	public void toPDF(String xmlFilename, String pdfFilename, Language lang) {
-
-		// the writing part
-		File XMLinputFile = new File(xmlFilename);
-
-		String fopInput = null;
-
-			/* remove file endings so that tests can also pass after checking
-			   out from git with arbitrary options (which may include CSRF changes)
-			 */
+		byte[] pdf;
 		try {
-			fopInput = this.toFOP(XMLinputFile.getAbsolutePath(), lang);
-		} catch (TransformerException | IOException | ParserConfigurationException e) {
-			LOGGER.error("Failed to apply FOP", e);
+			pdf = renderPDF(Files.readAllBytes(Paths.get(xmlFilename)), lang);
+		} catch (Exception e) {
+			// rendered in memory first so that no truncated PDF is left behind
+			LOGGER.error("Could not render {}, no PDF written", xmlFilename, e);
+			return;
 		}
-
-		toPDFfromFOP(fopInput, () -> {
-				try {
-					return Files.newOutputStream(Paths.get(pdfFilename));
-				} catch (IOException e) {
-					LOGGER.error("Failed to create PDF", e);
-				}
-			return null;
-		}, (OutputStream out) -> { });
-	}
-
-	public byte[] toPDF(String xmlContent) {
-		return toPDF(xmlContent, Language.DE);
-	}
-
-	public byte[] toPDF(String xmlContent, Language lang) {
-
-		String fopInput = null;
-
-			/* remove file endings so that tests can also pass after checking
-			   out from git with arbitrary options (which may include CSRF changes)
-			 */
 		try {
-			ByteArrayInputStream fis = new ByteArrayInputStream(xmlContent.getBytes(StandardCharsets.UTF_8));
-			EStandard theStandard = findOutStandardFromRootNode(fis);
-			fis = new ByteArrayInputStream(xmlContent.getBytes(StandardCharsets.UTF_8)); //rewind :-(
-
-			fopInput = toFOP(fis, theStandard, lang);
-		} catch (TransformerException | IOException | ParserConfigurationException e) {
-			LOGGER.error("Failed to apply FOP", e);
-		}
-
-		AtomicReference<byte[]> byteHolder = new AtomicReference<>();
-		ByteArrayOutputStream os = new ByteArrayOutputStream();
-		toPDFfromFOP(fopInput, () -> new BufferedOutputStream(os), (OutputStream out) -> {
-
-			try {
-				out.flush();
-			} catch (IOException e) {
-				LOGGER.error("Failed to create PDF", e);
-			}
-			byteHolder.set(os.toByteArray());
-		});
-
-		return byteHolder.get();
-	}
-
-	@SuppressWarnings("unchecked")
-	private void toPDFfromFOP(String fopInput, Supplier<OutputStream> outputStreamDelegate, Consumer<OutputStream> consumerDelegate) {
-
-		DefaultConfigurationBuilder cfgBuilder = new DefaultConfigurationBuilder();
-
-		Configuration cfg = null;
-		try {
-			cfg = cfgBuilder.build(CLASS_LOADER.getResourceAsStream("fop-config.xconf"));
-		} catch (ConfigurationException e) {
-			throw new RuntimeException(e);
-		}
-
-		FopFactoryBuilder builder = new FopFactoryBuilder(new File(".").toURI(), new ClasspathResolverURIAdapter()).setConfiguration(cfg);
-		// Step 1: Construct a FopFactory by specifying a reference to the configuration file
-		// (reuse if you plan to render multiple documents!)
-
-		FopFactory fopFactory = builder.build(); //FopFactory.newInstance(new File("c:\\Users\\jstaerk\\temp\\fop-config.xconf"));
-
-		fopFactory.getFontManager().setResourceResolver(
-			ResourceResolverFactory.createInternalResourceResolver(
-				new File(".").toURI(),
-				new ClasspathResolverURIAdapter()));
-
-		FOUserAgent userAgent = fopFactory.newFOUserAgent();
-
-		userAgent.getRendererOptions().put("pdf-a-mode", "PDF/A-3b");
-
-		// Step 2: Set up output stream.
-		// Note: Using BufferedOutputStream for performance reasons (helpful with FileOutputStreams).
-
-		try (OutputStream out = new BufferedOutputStream(outputStreamDelegate.get())) {
-
-			// Step 3: Construct fop with desired output format
-			Fop fop = fopFactory.newFop(MimeConstants.MIME_PDF, userAgent, out);
-
-			// Step 4: Setup JAXP using identity transformer
-			TransformerFactory factory = XMLTools.getTransformerFactory();
-			Transformer transformer = factory.newTransformer(); // identity transformer
-
-			// Step 5: Setup input and output for XSLT transformation
-			// Setup input stream
-			Source src = new StreamSource(new ByteArrayInputStream(fopInput.getBytes(StandardCharsets.UTF_8)));
-
-			// Resulting SAX events (the generated FO) must be piped through to FOP
-			Result res = new SAXResult(fop.getDefaultHandler());
-
-			// Step 6: Start XSLT transformation and FOP processing
-			transformer.transform(src, res);
-
-			consumerDelegate.accept(out);
-
-		} catch (FOPException | IOException | TransformerException e) {
+			Files.write(Paths.get(pdfFilename), pdf);
+		} catch (IOException e) {
 			LOGGER.error("Failed to create PDF", e);
 		}
 	}
 
-	protected void applyZF2XSLT(final InputStream xmlFile, final OutputStream htmlOutStream)
-		throws TransformerException {
-		if (mXsltXRTemplate == null) {
-			mXsltXRTemplate = mFactory.newTemplates(
-				new StreamSource(CLASS_LOADER.getResourceAsStream(RESOURCE_PATH + "stylesheets/cii-xr.xsl")));
+	/**
+	 * @param xmlContent the XML of the invoice
+	 * @return the invoice rendered as PDF in German
+	 */
+	public byte[] toPDF(String xmlContent) {
+		return toPDF(xmlContent, Language.DE);
+	}
 
+	/**
+	 * @param xmlContent the XML of the invoice
+	 * @param lang the language of the rendering
+	 * @return the invoice rendered as PDF, null if it could not be rendered
+	 */
+	public byte[] toPDF(String xmlContent, Language lang) {
+		try {
+			return renderPDF(xmlContent.getBytes(StandardCharsets.UTF_8), lang);
+		} catch (Exception e) {
+			LOGGER.error("Failed to create PDF", e);
+			return null;
 		}
-		Transformer transformer = mXsltXRTemplate.newTransformer();
+	}
+
+	protected void applyCIIFOPXSLT(final InputStream xmlFile, final OutputStream htmlOutStream, Language lang)
+		throws TransformerException {
+		applyCIIFOPXSLT(xmlFile, new StreamResult(htmlOutStream), lang);
+	}
+
+	private void applyCIIFOPXSLT(final InputStream xmlFile, final Result foResult, Language lang)
+		throws TransformerException {
+		Transformer transformer = templates(XSL_CII_FO, true).newTransformer();
+		transformer.setParameter("lang", (lang == null ? Language.DE : lang).name().toLowerCase());
+		transformer.setParameter("showBT", showBTs ? "true" : "false");
+		// shown in the footer and used as the PDF creator ("Visualization by Mustang v...")
+		transformer.setParameter("mustangVersion", Version.VERSION);
+
+		transformer.transform(new StreamSource(xmlFile), foResult);
+	}
+
+	/***
+	 * transforms a CII (ZUGFeRD 2/Factur-X, all profiles including EXTENDED) directly into HTML
+	 * @param xmlFile the CII XML
+	 * @param htmlOutStream where the HTML is written to
+	 * @param lang language of the labels, null defaults to German
+	 * @throws TransformerException if the transformation fails
+	 */
+	protected void applyCIIXSLT(final InputStream xmlFile, final OutputStream htmlOutStream, Language lang)
+		throws TransformerException {
+		Transformer transformer = templates(XSL_CII_HTML, true).newTransformer();
+		transformer.setParameter("lang", (lang == null ? Language.DE : lang).name().toLowerCase());
+		transformer.setParameter("showBT", showBTs ? "true" : "false");
+		// shown in the footer and in the generator meta tag ("Visualization by Mustang v...")
+		transformer.setParameter("mustangVersion", Version.VERSION);
 
 		transformer.transform(new StreamSource(xmlFile), new StreamResult(htmlOutStream));
 	}
 
 	protected void applyCIO2XSLT(final InputStream xmlFile, final OutputStream htmlOutstream)
 		throws TransformerException {
-		if (mXsltCIOTemplate == null) {
-			mXsltCIOTemplate = mFactory.newTemplates(
-				new StreamSource(CLASS_LOADER.getResourceAsStream(RESOURCE_PATH + "stylesheets/cio-xr.xsl")));
-		}
-		Transformer transformer = mXsltCIOTemplate.newTransformer();
-
-		transformer.transform(new StreamSource(xmlFile), new StreamResult(htmlOutstream));
+		transform(XSL_CIO, xmlFile, htmlOutstream);
 	}
 
 	protected void applyUBL2XSLT(final InputStream xmlFile, final OutputStream htmlOutStream)
 		throws TransformerException {
-		if (mXsltUBLTemplate == null) {
-			mXsltUBLTemplate = mFactory.newTemplates(
-				new StreamSource(CLASS_LOADER.getResourceAsStream(RESOURCE_PATH + "stylesheets/ubl-invoice-xr.xsl")));
-		}
-		Transformer transformer = mXsltUBLTemplate.newTransformer();
-
-		transformer.transform(new StreamSource(xmlFile), new StreamResult(htmlOutStream));
+		transform(XSL_UBL, xmlFile, htmlOutStream);
 	}
 
 	protected void applyUBLCreditNote2XSLT(final InputStream xmlFile, final OutputStream htmlOutStream)
 		throws TransformerException {
-		if (mXsltUBLCreditNoteTemplate == null) {
-			mXsltUBLCreditNoteTemplate = mFactory.newTemplates(
-				new StreamSource(CLASS_LOADER.getResourceAsStream(RESOURCE_PATH + "stylesheets/ubl-creditnote-xr.xsl")));
-		}
-		Transformer transformer = mXsltUBLCreditNoteTemplate.newTransformer();
-
-		transformer.transform(new StreamSource(xmlFile), new StreamResult(htmlOutStream));
+		transform(XSL_UBL_CREDITNOTE, xmlFile, htmlOutStream);
 	}
 
 	protected void applyZF1XSLT(final InputStream xmlFile, final OutputStream htmlOutStream)
 		throws TransformerException {
-		Transformer transformer = mXsltZF1HTMLTemplate.newTransformer();
-
-		transformer.transform(new StreamSource(xmlFile), new StreamResult(htmlOutStream));
+		transform(XSL_ZF1_HTML, xmlFile, htmlOutStream);
 	}
 
 	protected void applyXSLTToHTML(final InputStream xmlFile, final OutputStream htmlOutStream, Language lang)
 		throws TransformerException, IOException {
-		Transformer transformer = mXsltHTMLTemplates.get(lang).newTransformer();
-
-		transformer.transform(new StreamSource(xmlFile), new StreamResult(htmlOutStream));
+		transform("stylesheets/xrechnung-html." + lang.name().toLowerCase() + ".xsl", xmlFile, htmlOutStream);
 		xmlFile.close();
 	}
 
 	protected void applyXSLTToPDF(final InputStream xmlFile, final OutputStream PDFOutstream, Language lang)
 		throws TransformerException, IOException {
-		Transformer transformer = mXsltPDFTemplate.newTransformer();
-		transformer.setParameter("lang", lang.name().toLowerCase());
+		applyXSLTToPDF(xmlFile, new StreamResult(PDFOutstream), lang);
+	}
 
-		transformer.transform(new StreamSource(xmlFile), new StreamResult(PDFOutstream));
+	private void applyXSLTToPDF(final InputStream xmlFile, final Result foResult, Language lang)
+		throws TransformerException, IOException {
+		Transformer transformer = templates(XSL_XR_PDF, false).newTransformer();
+		transformer.setParameter("lang", lang.name().toLowerCase());
+		transformer.setParameter("showBT", showBTs ? "true" : "false");
+
+		transformer.transform(new StreamSource(xmlFile), foResult);
 		xmlFile.close();
 	}
 
-	private static class ClasspathResourceURIResolver implements URIResolver {
-		ClasspathResourceURIResolver() {
-			// Do nothing, just prevents synthetic access warning.
-		}
+	private static void transform(String stylesheet, InputStream xmlFile, OutputStream out) throws TransformerException {
+		templates(stylesheet, false).newTransformer().transform(new StreamSource(xmlFile), new StreamResult(out));
+	}
 
-		@Override
-		public Source resolve(String href, String base) {
-			return new StreamSource(CLASS_LOADER.getResourceAsStream(RESOURCE_PATH + "stylesheets/" + href));
-		}
+	private static Templates templates(String path, boolean withSystemId) throws TransformerException {
+		return VisualizationResources.getTemplates(path, withSystemId);
 	}
 }

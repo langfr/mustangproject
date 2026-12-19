@@ -1,6 +1,7 @@
 package org.mustangproject;
 
 import org.mustangproject.ZUGFeRD.IZUGFeRDLegalOrganisation;
+import org.mustangproject.util.StringUtils;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
@@ -17,17 +18,31 @@ public class LegalOrganisation implements IZUGFeRDLegalOrganisation {
 	protected SchemedID schemedID;
 	protected String tradingBusinessName;
 
+	/**
+	 * bean constructor
+	 */
 	public LegalOrganisation() {
 	}
 
+	/**
+	 * @param ID the legal registration identifier (BT-30)
+	 * @param scheme the scheme of the identifier
+	 */
 	public LegalOrganisation(String ID, String scheme) {
 		this.schemedID = new SchemedID(scheme, ID);
 	}
 
+	/**
+	 * @param ID the legal registration identifier (BT-30) without scheme
+	 */
 	public LegalOrganisation(String ID) {
 		this.schemedID = new SchemedID(null, ID);
 	}
 
+	/**
+	 * @param schemedID the legal registration identifier (BT-30) including scheme
+	 * @param tradingBusinessName the trading name (BT-28)
+	 */
 	public LegalOrganisation(SchemedID schemedID, String tradingBusinessName) {
 		this.schemedID = schemedID;
 		this.tradingBusinessName = tradingBusinessName;
@@ -53,6 +68,8 @@ public class LegalOrganisation implements IZUGFeRDLegalOrganisation {
 						if (currentItemNode.getAttributes().getNamedItem("schemeID") != null) {
 							SchemedID gid = new SchemedID().setScheme(currentItemNode.getAttributes().getNamedItem("schemeID").getNodeValue()).setId(currentItemNode.getTextContent());
 							this.setSchemedID(gid);
+						} else if (StringUtils.isNotBlank(currentItemNode.getTextContent())) {
+							this.setSchemedID(new SchemedID(null, currentItemNode.getTextContent()));
 						}
 					}
 					if (currentItemNode.getLocalName().equals("TradingBusinessName") && currentItemNode.getFirstChild() != null) {
@@ -73,11 +90,19 @@ public class LegalOrganisation implements IZUGFeRDLegalOrganisation {
 		return this.tradingBusinessName;
 	}
 
+	/**
+	 * @param schemedID the legal registration identifier (BT-30) including scheme
+	 * @return fluent setter
+	 */
 	public LegalOrganisation setSchemedID(SchemedID schemedID) {
 		this.schemedID = schemedID;
 		return this;
 	}
 
+	/**
+	 * @param tradingBusinessName the trading name (BT-28)
+	 * @return fluent setter
+	 */
 	public LegalOrganisation setTradingBusinessName(String tradingBusinessName) {
 		this.tradingBusinessName = tradingBusinessName;
 		return this;
