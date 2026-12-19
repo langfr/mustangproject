@@ -1,0 +1,333 @@
+package org.mustangproject.ZUGFeRD;
+
+import org.junit.jupiter.api.Test;
+import org.mustangproject.BankDetails;
+import org.mustangproject.CashDiscount;
+import org.mustangproject.EStandard;
+import org.mustangproject.Invoice;
+import org.mustangproject.SchemedID;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.util.List;
+
+import javax.xml.xpath.XPathExpressionException;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.xmlunit.assertj.XmlAssert.assertThat;
+
+/**
+ * Regression tests for defects in ZUGFeRDInvoiceImporter and the item parsing.
+ */
+public class ImportFixesTest {
+
+	private static String readResource(String path) throws IOException {
+		return new String(Files.readAllBytes(ResourceCase.getResourceAsFile(path).toPath()), StandardCharsets.UTF_8);
+	}
+
+	private static String replaceOnce(String text, String search, String replacement) {
+		int index = text.indexOf(search);
+		assertNotEquals(-1, index, "test resource does not contain " + search);
+		return text.substring(0, index) + replacement + text.substring(index + search.length());
+	}
+
+	private static ZUGFeRDInvoiceImporter importer(String xml) throws ParseException {
+		ZUGFeRDInvoiceImporter zii = new ZUGFeRDInvoiceImporter();
+		zii.doIgnoreCalculationErrors();
+		zii.fromXML(xml);
+		return zii;
+	}
+
+	private static String generate(Invoice invoice) {
+		ZUGFeRD2PullProvider zf2p = new ZUGFeRD2PullProvider();
+		zf2p.setProfile(Profiles.getByName("XRechnung"));
+		zf2p.generateXML(invoice);
+		return new String(zf2p.getXML(), StandardCharsets.UTF_8);
+	}
+
+	private static String withUBLLegalOrganisationID(String companyID) throws IOException {
+		String name = "<cbc:RegistrationName>Lieferant GmbH</cbc:RegistrationName>";
+		return replaceOnce(readResource("ubl/XRECHNUNG_Einfach.ubl.xml"), name, name + companyID);
+	}
+
+	/**
+	 * The billing period (BG-14) of UBL credit notes was ignored, only the Invoice root was considered.
+	 */
+	@Test
+	public void testUBLCreditNoteInvoicePeriod() throws Exception {
+		Invoice invoice = importer(readResource("ubl/UBL-CreditNote-2.1-Example.ubl.xml")).extractInvoice();
+
+		SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd");
+		assertNotNull(invoice.getDetailedDeliveryPeriodFrom());
+		assertNotNull(invoice.getDetailedDeliveryPeriodTo());
+		assertEquals("2009-11-01", iso.format(invoice.getDetailedDeliveryPeriodFrom()));
+		assertEquals("2009-11-30", iso.format(invoice.getDetailedDeliveryPeriodTo()));
+	}
+
+	/**
+	 * In UBL, BT-90 is only the party identification with schemeID SEPA. Any other seller identifier,
+	 * e.g. the GLN of XRECHNUNG_Einfach, was taken as creditor reference.
+	 */
+	@Test
+	public void testUBLCreditorReferenceRequiresSEPAScheme() throws Exception {
+		String xml = readResource("ubl/XRECHNUNG_Einfach.ubl.xml");
+		assertNull(importer(xml).extractInvoice().getCreditorReferenceID());
+
+		String withSEPA = replaceOnce(xml, "</cac:PartyIdentification>",
+			"</cac:PartyIdentification><cac:PartyIdentification><cbc:ID schemeID=\"SEPA\">DE98ZZZ09999999999</cbc:ID></cac:PartyIdentification>");
+		assertEquals("DE98ZZZ09999999999", importer(withSEPA).extractInvoice().getCreditorReferenceID());
+	}
+
+	/**
+	 * Order-X was only recognized with the namespace prefix "rsm".
+	 */
+	@Test
+	public void testOrderXDetectionDoesNotDependOnPrefix() throws Exception {
+		String xml = readResource("ORDER-X_EX01_ORDER_FULL_DATA-COMFORTorder-x.xml")
+			.replace("rsm:", "ord:").replace("xmlns:rsm=", "xmlns:ord=");
+
+		ZUGFeRDInvoiceImporter zii = new ZUGFeRDInvoiceImporter();
+		zii.doIgnoreCalculationErrors();
+		zii.setRawXML(xml.getBytes(StandardCharsets.UTF_8), false);
+		assertEquals(EStandard.ORDER_X, zii.getStandard());
+	}
+
+	/**
+	 * CII: the account name was not reset between payment means, and the payment means information was dropped.
+	 */
+	@Test
+	public void testCIIPaymentMeansDoNotLeak() throws Exception {
+		String xml = replaceOnce(readResource("multiple-payment-means.cii.xml"),
+			"<ram:IBANID>DE8576040061XXXXXXXXXX</ram:IBANID>",
+			"<ram:IBANID>DE8576040061XXXXXXXXXX</ram:IBANID><ram:AccountName>Acct One</ram:AccountName>");
+
+		List<BankDetails> bankDetails = importer(xml).extractInvoice().getSender().getBankDetails();
+
+		assertEquals(4, bankDetails.size());
+		assertEquals("Acct One", bankDetails.get(0).getAccountName());
+		assertNull(bankDetails.get(1).getAccountName());
+		assertEquals("Zahlung durch Überweisung", bankDetails.get(1).getPaymentMeansInformation());
+	}
+
+	@Test
+	public void testCIIProprietaryAccountRoundTrips() throws Exception {
+		String xml = replaceOnce(readResource("test_invoice_note.xml"),
+			"<ram:TypeCode>58</ram:TypeCode>", "<ram:TypeCode>30</ram:TypeCode>");
+		xml = replaceOnce(xml, "<ram:IBANID>DE89370400440532013000</ram:IBANID>",
+			"<ram:ProprietaryID>EXAMPLE-ACCOUNT</ram:ProprietaryID>");
+
+		Invoice invoice = importer(xml).extractInvoice();
+		BankDetails bankDetails = invoice.getSender().getBankDetails().get(0);
+		assertNull(bankDetails.getIBAN());
+		assertEquals("EXAMPLE-ACCOUNT", bankDetails.getProprietaryID());
+		assertEquals("30", bankDetails.getPaymentMeansCode());
+
+		String generated = generate(invoice);
+		assertThat(generated)
+			.valueByXPath("//*[local-name()='PayeePartyCreditorFinancialAccount']/*[local-name()='ProprietaryID']")
+			.isEqualTo("EXAMPLE-ACCOUNT");
+		assertThat(generated)
+			.valueByXPath("count(//*[local-name()='PayeePartyCreditorFinancialAccount']/*[local-name()='IBANID'])")
+			.asInt().isEqualTo(0);
+		assertTrue(bankDetails.getSettlementXML(Profiles.getByName("Basic", 2))
+			.contains("<ram:ProprietaryID>EXAMPLE-ACCOUNT</ram:ProprietaryID>"));
+
+		BankDetails roundTripped = importer(generated).extractInvoice().getSender().getBankDetails().get(0);
+		assertEquals("EXAMPLE-ACCOUNT", roundTripped.getProprietaryID());
+		assertEquals("30", roundTripped.getPaymentMeansCode());
+	}
+
+	@Test
+	public void testCIIIBANTakesPrecedenceOverProprietaryID() {
+		String xml = new BankDetails("DE89370400440532013000")
+			.setProprietaryID("EXAMPLE-ACCOUNT")
+			.getSettlementXML(Profiles.getByName("EN16931"));
+
+		assertTrue(xml.contains("<ram:IBANID>DE89370400440532013000</ram:IBANID>"));
+		assertFalse(xml.contains("<ram:ProprietaryID>"));
+	}
+
+	@Test
+	public void testCIIPayerProprietaryAccountIsNotImportedAsBankDetails() throws Exception {
+		String xml = replaceOnce(readResource("cii/minimalDebit.xml"),
+			"<ram:IBANID>DE21860000000086001055</ram:IBANID>",
+			"<ram:ProprietaryID>EXAMPLE-PAYER-ACCOUNT</ram:ProprietaryID>");
+
+		Invoice invoice = importer(xml).extractInvoice();
+
+		assertTrue(xml.contains("<ram:DirectDebitMandateID>REF A-123</ram:DirectDebitMandateID>"));
+		assertTrue(invoice.getSender().getBankDetails().isEmpty());
+		assertTrue(invoice.getRecipient().getBankDetails().isEmpty());
+	}
+
+	@Test
+	public void testCIIIBANAndBICStillRoundTrip() throws Exception {
+		String xml = replaceOnce(readResource("test_invoice_note.xml"), "</ram:SpecifiedTradeSettlementPaymentMeans>",
+			"<ram:PayeeSpecifiedCreditorFinancialInstitution><ram:BICID>GENODEF1S04</ram:BICID></ram:PayeeSpecifiedCreditorFinancialInstitution>"
+				+ "</ram:SpecifiedTradeSettlementPaymentMeans>");
+		Invoice invoice = importer(xml).extractInvoice();
+
+		BankDetails bankDetails = invoice.getSender().getBankDetails().get(0);
+		assertEquals("DE89370400440532013000", bankDetails.getIBAN());
+		assertEquals("GENODEF1S04", bankDetails.getBIC());
+
+		String generated = generate(invoice);
+		assertThat(generated)
+			.valueByXPath("//*[local-name()='PayeePartyCreditorFinancialAccount']/*[local-name()='IBANID']")
+			.isEqualTo("DE89370400440532013000");
+		assertThat(generated)
+			.valueByXPath("//*[local-name()='PayeeSpecifiedCreditorFinancialInstitution']/*[local-name()='BICID']")
+			.isEqualTo("GENODEF1S04");
+	}
+
+	/**
+	 * UBL: IBAN, BIC and account name of one PaymentMeans leaked into the following ones.
+	 */
+	@Test
+	public void testUBLPaymentMeansDoNotLeak() throws Exception {
+		String xml = replaceOnce(readResource("ubl/XRECHNUNG_Einfach.ubl.xml"), "</cac:PaymentMeans>",
+			"</cac:PaymentMeans>"
+				+ "<cac:PaymentMeans><cbc:PaymentMeansCode>58</cbc:PaymentMeansCode>"
+				+ "<cac:PayeeFinancialAccount><cbc:ID>DE75512108001245126199</cbc:ID></cac:PayeeFinancialAccount></cac:PaymentMeans>"
+				+ "<cac:PaymentMeans><cbc:PaymentMeansCode>10</cbc:PaymentMeansCode></cac:PaymentMeans>");
+
+		List<BankDetails> bankDetails = importer(xml).extractInvoice().getSender().getBankDetails();
+
+		assertEquals(2, bankDetails.size());
+		assertEquals("DE02120300000000202051", bankDetails.get(0).getIBAN());
+		assertEquals("BYLADEM1001", bankDetails.get(0).getBIC());
+		assertEquals("DE75512108001245126199", bankDetails.get(1).getIBAN());
+		assertNull(bankDetails.get(1).getBIC());
+		assertNull(bankDetails.get(1).getAccountName());
+	}
+
+	/**
+	 * unitCode is optional for BasisPeriodMeasure, the import used to fail with a NullPointerException.
+	 * A discount whose period has no unit cannot be converted to days and is skipped.
+	 */
+	@Test
+	public void testBasisPeriodMeasureWithoutUnitCode() throws Exception {
+		String xml = replaceOnce(readResource("cii/extended_warenrechnung_based_doublecashdiscount.xml"),
+			"<ram:BasisPeriodMeasure unitCode=\"DAY\">14</ram:BasisPeriodMeasure>",
+			"<ram:BasisPeriodMeasure>14</ram:BasisPeriodMeasure>");
+
+		CashDiscount[] cashDiscounts = importer(xml).extractInvoice().getCashDiscounts();
+
+		assertEquals(2, cashDiscounts.length);
+		assertEquals(7, cashDiscounts[1].getDays());
+	}
+
+	/**
+	 * A zero quantity with scale (as written by Mustang, e.g. 0.0000) is not equal to BigDecimal.ZERO, so recalculating
+	 * the price from the line total divided by zero.
+	 */
+	@Test
+	public void testRecalculatePricesWithZeroQuantity() throws ParseException, XPathExpressionException, IOException {
+		String xml = replaceOnce(readResource("cii/extended_warenrechnung_based_doublecashdiscount.xml"),
+			"<ram:BilledQuantity unitCode=\"H87\">100.0000</ram:BilledQuantity>",
+			"<ram:BilledQuantity unitCode=\"H87\">0.0000</ram:BilledQuantity>");
+
+		ZUGFeRDInvoiceImporter zii = new ZUGFeRDInvoiceImporter();
+		zii.doIgnoreCalculationErrors();
+		zii.doRecalculateItemPricesFromLineTotals();
+		zii.fromXML(xml);
+
+		assertEquals(0, zii.extractInvoice().getZFItems()[0].getQuantity().signum());
+	}
+
+	/**
+	 * CII: the scheme of a legal organisation ID is optional, an ID without schemeID was dropped.
+	 */
+	@Test
+	public void testCIILegalOrganisationIDWithoutScheme() throws Exception {
+		Invoice invoice = importer(readResource("test_invoice_note.xml")).extractInvoice();
+
+		SchemedID id = invoice.getSender().getLegalOrganisation().getSchemedID();
+		assertEquals("VR 98765 Nx", id.getID());
+		assertNull(id.getScheme());
+
+		String sellerID = "//*[local-name()='SellerTradeParty']/*[local-name()='SpecifiedLegalOrganization']/*[local-name()='ID']";
+		String xml = generate(invoice);
+		assertThat(xml).valueByXPath("string(" + sellerID + ")").isEqualTo("VR 98765 Nx");
+		assertThat(xml).valueByXPath("count(" + sellerID + "/@schemeID)").asInt().isEqualTo(0);
+	}
+
+	@Test
+	public void testCIILegalOrganisationIDWithScheme() throws Exception {
+		String xml = replaceOnce(readResource("test_invoice_note.xml"),
+			"<ram:ID>VR 98765 Nx</ram:ID>", "<ram:ID schemeID=\"0002\">VR 98765 Nx</ram:ID>");
+
+		SchemedID id = importer(xml).extractInvoice().getSender().getLegalOrganisation().getSchemedID();
+
+		assertEquals("VR 98765 Nx", id.getID());
+		assertEquals("0002", id.getScheme());
+	}
+
+	/**
+	 * A blank ID without schemeID stays unset, so no empty ID is generated.
+	 */
+	@Test
+	public void testCIIBlankLegalOrganisationIDWithoutScheme() throws Exception {
+		for (String blank : new String[]{"<ram:ID/>", "<ram:ID>  </ram:ID>"}) {
+			String xml = replaceOnce(readResource("test_invoice_note.xml"), "<ram:ID>VR 98765 Nx</ram:ID>", blank);
+
+			Invoice invoice = importer(xml).extractInvoice();
+
+			IZUGFeRDLegalOrganisation legalOrganisation = invoice.getSender().getLegalOrganisation();
+			assertNull(legalOrganisation.getSchemedID());
+			assertEquals("Seller Ltd.", legalOrganisation.getTradingBusinessName());
+			assertThat(generate(invoice))
+				.valueByXPath("count(//*[local-name()='SellerTradeParty']/*[local-name()='SpecifiedLegalOrganization']/*[local-name()='ID'])")
+				.asInt().isEqualTo(0);
+		}
+	}
+
+	/**
+	 * UBL: the same for the CompanyID of a PartyLegalEntity.
+	 */
+	@Test
+	public void testUBLLegalOrganisationIDWithoutScheme() throws Exception {
+		Invoice invoice = importer(withUBLLegalOrganisationID("<cbc:CompanyID>HRB 1234</cbc:CompanyID>")).extractInvoice();
+
+		SchemedID id = invoice.getSender().getLegalOrganisation().getSchemedID();
+		assertEquals("HRB 1234", id.getID());
+		assertNull(id.getScheme());
+	}
+
+	@Test
+	public void testUBLLegalOrganisationIDWithScheme() throws Exception {
+		Invoice invoice = importer(withUBLLegalOrganisationID("<cbc:CompanyID schemeID=\"0002\">HRB 1234</cbc:CompanyID>")).extractInvoice();
+
+		SchemedID id = invoice.getSender().getLegalOrganisation().getSchemedID();
+		assertEquals("HRB 1234", id.getID());
+		assertEquals("0002", id.getScheme());
+	}
+
+	@Test
+	public void testUBLBlankLegalOrganisationIDWithoutScheme() throws Exception {
+		for (String blank : new String[]{"<cbc:CompanyID/>", "<cbc:CompanyID>  </cbc:CompanyID>"}) {
+			Invoice invoice = importer(withUBLLegalOrganisationID(blank)).extractInvoice();
+
+			assertNull(invoice.getSender().getLegalOrganisation().getSchemedID());
+		}
+	}
+
+	@Test
+	public void testCIIHeaderShipToIgnoresLineShipTo() throws Exception {
+		Invoice invoice = importer(readResource("cii/header-ship-to-with-line-ship-to.xml")).extractInvoice();
+
+		assertNotNull(invoice.getDeliveryAddress());
+		assertNull(invoice.getDeliveryAddress().getID());
+		assertEquals("Test header delivery recipient", invoice.getDeliveryAddress().getName());
+		assertEquals("Example Street 3", invoice.getDeliveryAddress().getStreet());
+		assertEquals("Example City", invoice.getDeliveryAddress().getLocation());
+	}
+}
