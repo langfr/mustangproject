@@ -63,6 +63,7 @@ public class VisualizationTest extends ResourceCase {
 	private static final String TARGET_PDF_CII = "./target/testout-Visualization-cii.pdf";
 	private static final String TARGET_PDF_UBL = "./target/testout-Visualization-ubl.pdf";
 	private static final String TARGET_PDF_UBL_CREDIT_NOTE = "./target/testout-Visualization-ubl-credit-note.pdf";
+	private static final String TARGET_PDF_CII_EMPTY_TAX_POINT_DATE = "./target/testout-Visualization-cii-empty-tax-point-date.pdf";
 
 	/*
 	 * Proof-of-concept invoices of GHSA-5mj9-cgm5-f5x2: an additional supporting document whose
@@ -432,6 +433,39 @@ public class VisualizationTest extends ResourceCase {
 	}
 
 	@Test
+	public void testCIIVisualizationEmptyTaxPointDate() {
+		// regression for https://github.com/ZUGFeRD/mustangproject/issues/727:
+		// an empty TaxPointDate DateString (BT-7) must not abort the visualization
+		String result = visualizeCII("cii/empty-tax-point-date.cii.xml");
+
+		assertNotNull(result);
+		assertFalse(result.contains("ILLEGAL DATE FORMAT"));
+		assertTrue(result.contains("<span class=\"bt\">BT-7</span>"));
+	}
+
+	@Test
+	public void testCIIVisualizationTaxPointDate() {
+		String result = visualizeCII("cii/02.03a-INVOICE_uncefact.xml");
+
+		assertNotNull(result);
+		assertTrue(result.contains("13.04.2018<span class=\"bt\">BT-7</span>"));
+	}
+
+	private String visualizeCII(String resourceName) {
+		File CIIinputFile = getResourceAsFile(resourceName);
+		String result = null;
+		try {
+			ZUGFeRDVisualizer zvi = new ZUGFeRDVisualizer();
+			result = zvi.visualize(CIIinputFile.getAbsolutePath(), Language.DE);
+		} catch (TransformerException e) {
+			fail("TransformerException should not happen: " + e.getMessage());
+		} catch (IOException e) {
+			fail("IOException should not happen: " + e.getMessage());
+		}
+		return result;
+	}
+
+	@Test
 	public void testUBLCreditNoteVisualizationBasic() {
 		this.runZUGFeRDVisualization(new ZUGFeRDVisualizer(), "ubl-creditnote.xml", "factur-x-vis-ubl-creditnote.en.html", Language.EN);
 	}
@@ -651,6 +685,50 @@ public class VisualizationTest extends ResourceCase {
 		}
 	}
 
+	/**
+	 * a UBL credit note is headed as such and shows the country names in the requested language,
+	 * like the CII visualization
+	 */
+	@Test
+	public void testPDFVisualizationUBLCreditNoteLocalized() throws IOException {
+		String xml = new String(Files.readAllBytes(ResourceCase.getResourceAsFile("ubl/UBL-CreditNote-2.1-Example.ubl.xml").toPath()), StandardCharsets.UTF_8);
+		// BT-3, which the example lacks
+		String creditNote = xml.replaceFirst("<cbc:Note ", "<cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode><cbc:Note ");
+		assertFalse(creditNote.equals(xml), "BT-3 not added to the test credit note");
+
+		// PDFBox may extract a gap in the text as several spaces
+		String fr = pdfText(new ZUGFeRDVisualizer().toPDF(creditNote, Language.FR)).replaceAll("\\s+", " ");
+		assertTrue(fr.contains("Données de l'avoir électronique"), "credit note heading");
+		assertTrue(fr.contains("DK (Danemark)"), "French country name");
+		assertTrue(fr.contains("BE (Belgique)"), "French country name");
+		assertFalse(fr.contains("Données de la facture électronique"));
+		assertFalse(fr.contains("Dänemark"));
+		assertFalse(fr.contains("Belgien"));
+
+		String en = pdfText(new ZUGFeRDVisualizer().toPDF(creditNote, Language.EN)).replaceAll("\\s+", " ");
+		assertTrue(en.contains("DK (Denmark)"), "English country name");
+		assertTrue(en.contains("BE (Belgium)"), "English country name");
+		assertFalse(en.contains("Dänemark"));
+
+		String de = pdfText(new ZUGFeRDVisualizer().toPDF(creditNote, Language.DE)).replaceAll("\\s+", " ");
+		// the heading font draws "ft" as a ligature, which is not extracted as text
+		assertTrue(de.contains("Daten der E-Gutschri"), "credit note heading");
+		assertFalse(de.contains("Daten der E-Rechnung"));
+		assertTrue(de.contains("DK (Dänemark)"), "German country name");
+		assertTrue(de.contains("BE (Belgien)"), "German country name");
+	}
+
+	@Test
+	public void testPDFVisualizationUBLInvoiceFrench() throws IOException {
+		String xml = new String(Files.readAllBytes(ResourceCase.getResourceAsFile("ubl/01.01a-INVOICE.ubl.xml").toPath()), StandardCharsets.UTF_8);
+
+		String fr = pdfText(new ZUGFeRDVisualizer().toPDF(xml, Language.FR)).replaceAll("\\s+", " ");
+		// an invoice (380) keeps the invoice heading
+		assertTrue(fr.contains("Données de la facture électronique"));
+		assertTrue(fr.contains("DE (Allemagne)"), "French country name");
+		assertFalse(fr.contains("Deutschland"));
+	}
+
 	@Test
 	public void testPDFVisualizationSameInstance() {
 		File UBLcreditNoteinputFile = getResourceAsFile("ubl/UBL-CreditNote-2.1-Example.ubl.xml");
@@ -679,6 +757,24 @@ public class VisualizationTest extends ResourceCase {
 
 			assertTrue(ByteArraySearcher.startsWith(Files.readAllBytes(Paths.get(TARGET_PDF_CII)), new byte[]{'%', 'P', 'D', 'F'}));
 			assertTrue(ByteArraySearcher.contains(Files.readAllBytes(Paths.get(TARGET_PDF_CII)), "<rdf:li>fr</rdf:li>".getBytes()));
+		} catch (IOException e) {
+			fail("IOException should not occur");
+		}
+	}
+
+	@Test
+	public void testPDFVisualizationCIIEmptyTaxPointDate() {
+		// regression for https://github.com/ZUGFeRD/mustangproject/issues/727:
+		// with an empty TaxPointDate DateString, toPDF must still write a complete PDF
+		File CIIinputFile = getResourceAsFile("cii/empty-tax-point-date.cii.xml");
+
+		ZUGFeRDVisualizer zvi = new ZUGFeRDVisualizer();
+		zvi.toPDF(CIIinputFile.getAbsolutePath(), TARGET_PDF_CII_EMPTY_TAX_POINT_DATE);
+
+		try {
+			byte[] pdf = Files.readAllBytes(Paths.get(TARGET_PDF_CII_EMPTY_TAX_POINT_DATE));
+			assertTrue(ByteArraySearcher.startsWith(pdf, new byte[]{'%', 'P', 'D', 'F'}));
+			assertTrue(ByteArraySearcher.contains(pdf, "%%EOF".getBytes()));
 		} catch (IOException e) {
 			fail("IOException should not occur");
 		}
